@@ -838,7 +838,7 @@ class PullRequestsHandlerTest extends TestCase
     private function reviewEffortMetadata(): array
     {
         $prefix = "repos/owner/repo/issues";
-        return ["token" => "fake-token", "owner" => "owner", "repo" => "repo", "labelsUrl" => "{$prefix}/1/labels", "commentsUrl" => "{$prefix}/1/comments", "issuesUrl" => $prefix];
+        return json_decode(sprintf('{"token":"fake-token","owner":"owner","repo":"repo","labelsUrl":"%1$s/1/labels","commentsUrl":"%1$s/1/comments","issuesUrl":"%1$s"}', $prefix), true);
     }
 
     /**
@@ -862,7 +862,7 @@ class PullRequestsHandlerTest extends TestCase
     private static function apiComment(int $commentId, string $body, string $type): array
     {
         $url = "https://api.github.com/repos/owner/repo/issues/comments/{$commentId}";
-        return ["id" => $commentId, "url" => $url, "body" => $body, "user" => ["type" => $type]];
+        return json_decode(sprintf('{"id":%d,"url":"%s","body":%s,"user":{"type":"%s"}}', $commentId, $url, json_encode($body), $type), true);
     }
 
     /**
@@ -872,7 +872,7 @@ class PullRequestsHandlerTest extends TestCase
      */
     public function testUpsertCommentPostsWhenMissing(): void
     {
-        $body = ReviewEffortCommentBuilder::MARKER . "\nnew";
+        $body = sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER);
 
         $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, $body);
 
@@ -891,9 +891,9 @@ class PullRequestsHandlerTest extends TestCase
      */
     public function testUpsertCommentEditsWithRelativePath(): void
     {
-        $old = self::apiComment(7, ReviewEffortCommentBuilder::MARKER . "\nold", "Bot");
+        $old = self::apiComment(7, sprintf("%s\nold", ReviewEffortCommentBuilder::MARKER), "Bot");
         self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$old]), "", 200, "", []);
-        $body = ReviewEffortCommentBuilder::MARKER . "\nnew";
+        $body = sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER);
 
         $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, $body);
 
@@ -910,7 +910,7 @@ class PullRequestsHandlerTest extends TestCase
      */
     public function testUpsertCommentSkipsUnchangedBody(): void
     {
-        $body = ReviewEffortCommentBuilder::MARKER . "\nsame";
+        $body = sprintf("%s\nsame", ReviewEffortCommentBuilder::MARKER);
         $same = self::apiComment(7, "{$body}\n", "Bot");
         self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$same]), "", 200, "", []);
 
@@ -926,10 +926,10 @@ class PullRequestsHandlerTest extends TestCase
      */
     public function testUpsertCommentIgnoresPeoplesComments(): void
     {
-        $quoted = self::apiComment(9, ReviewEffortCommentBuilder::MARKER . "\nquoted", "User");
+        $quoted = self::apiComment(9, sprintf("%s\nquoted", ReviewEffortCommentBuilder::MARKER), "User");
         self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$quoted]), "", 200, "", []);
 
-        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, ReviewEffortCommentBuilder::MARKER . "\nnew");
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER));
 
         $this->assertCount(2, self::$requestLog);
         $this->assertSame("POST", self::$requestLog[1]["method"]);
@@ -947,11 +947,11 @@ class PullRequestsHandlerTest extends TestCase
             $firstPage[] = self::apiComment($index, "chatter", "User");
         }
 
-        $botComment = self::apiComment(150, ReviewEffortCommentBuilder::MARKER . "\nold", "Bot");
+        $botComment = self::apiComment(150, sprintf("%s\nold", ReviewEffortCommentBuilder::MARKER), "Bot");
         self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode($firstPage), "", 200, "", []);
         self::$responses["GET /comments?per_page=100&page=2"] = new Response(true, json_encode([$botComment]), "", 200, "", []);
 
-        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, ReviewEffortCommentBuilder::MARKER . "\nnew");
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER));
 
         $this->assertCount(3, self::$requestLog);
         $this->assertSame("repos/owner/repo/issues/1/comments?per_page=100&page=2", self::$requestLog[1]["url"]);

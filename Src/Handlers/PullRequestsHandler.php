@@ -1702,13 +1702,16 @@ class PullRequestsHandler implements IHandler
     {
         $plain = $levels->labelFor($level);
         $withIcon = $levels->labelWithIconFor($level);
-        $iconLabelUrl = "repos/{$metadata["owner"]}/{$metadata["repo"]}/labels/" . rawurlencode($withIcon);
+        $iconLabelUrl = sprintf("repos/%s/%s/labels/%s", $metadata["owner"], $metadata["repo"], rawurlencode($withIcon));
 
         $useIcon = $levels->hasLabel($currentLabels, $withIcon)
             || ($levels->hasLabel($currentLabels, $plain) === false
                 && doRequestGitHub($metadata["token"], $iconLabelUrl, null, "GET")->getStatusCode() === 200);
+        if ($useIcon === true) {
+            return $withIcon;
+        }
 
-        return $useIcon ? $withIcon : $plain;
+        return $plain;
     }
 
     /**
