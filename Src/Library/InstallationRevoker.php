@@ -6,13 +6,14 @@ namespace GuiBranco\GStracciniBot\Library;
  * Retires an installation GitHub no longer knows (its access token request answered 404), so
  * nothing keeps trying to process it:
  *
- * 1. the installation is marked uninstalled (Status '0'), which readTable() and the hourly
- *    repositories sync skip from then on;
- * 2. its active repositories get the `deleted`/`removed` row, dropping them out of the sync loop
+ * 1. its active repositories get the `deleted`/`removed` row, dropping them out of the sync loop
  *    (repositories, then their pull requests, issues and branches);
- * 3. its queued items (branches, comments, issues, pull requests, pushes, repositories,
+ * 2. its queued items (branches, comments, issues, pull requests, pushes, repositories,
  *    installation events) are taken out of the queues;
- * 4. its pending confirmations are cancelled.
+ * 3. its pending confirmations are cancelled;
+ * 4. last, the installation is marked uninstalled (Status '0'), which readTable() and the hourly
+ *    repositories sync skip from then on. Until every step above succeeded, its items are still
+ *    picked up, so a failed retirement is tried again by the next one.
  *
  * Every step is idempotent, so retiring the same installation twice is harmless. If GitHub lists
  * the installation again, the monthly installations sync reactivates it (Status '1') and the
@@ -66,10 +67,10 @@ class InstallationRevoker
 
         $report = [];
         $version = $this->handlerVersion;
-        $report['installationMarked']     = $this->repository->markInstallationUninstalled($installationId);
         $report['repositoriesRemoved']    = $this->repository->markRepositoriesRemoved($installationId, $version);
         $report['queuedItemsRetired']     = $this->repository->retireQueuedItems($installationId);
         $report['confirmationsCancelled'] = $this->repository->cancelPendingConfirmations($installationId);
+        $report['installationMarked']     = $this->repository->markInstallationUninstalled($installationId);
 
         $context = $report;
         $context['installationId'] = $installationId;

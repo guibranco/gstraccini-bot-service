@@ -105,29 +105,31 @@ class InstallationGuard
         try {
             $handler($item);
         } catch (Throwable $failure) {
-            $this->recover($failure);
+            $this->recover($failure, $installationId);
         }
 
     }//end handle()
 
 
     /**
-     * Retires the installation when the failure says it is gone, otherwise rethrows the failure.
+     * Retires the item's installation when the failure says it is gone, otherwise rethrows the
+     * failure. A token 404 for another installation (e.g. the bot repository's, used by a
+     * command) still fails the item: its own installation is fine.
      *
-     * @param Throwable $failure What the handler threw.
+     * @param Throwable $failure        What the handler threw.
+     * @param integer   $installationId The item's installation.
      *
      * @return void
      *
-     * @throws Throwable The failure, when the installation isn't what failed.
+     * @throws Throwable The failure, when the item's installation isn't what failed.
      */
-    private function recover(Throwable $failure): void
+    private function recover(Throwable $failure, int $installationId): void
     {
         $gone = $this->findGone($failure);
-        if ($gone === null) {
+        if ($gone === null || $gone->installationId !== $installationId) {
             throw $failure;
         }
 
-        $installationId = $gone->installationId;
         $this->getRevoker()->revoke($installationId, $failure->getMessage());
         $this->retired[$installationId] = true;
 

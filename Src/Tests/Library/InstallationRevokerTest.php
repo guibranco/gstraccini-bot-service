@@ -44,9 +44,9 @@ class InstallationRevokerTest extends TestCase
 
 
     /**
-     * The installation is marked uninstalled, its repositories removed, then its queued items
-     * retired (after the removed rows were appended, so those leave the queue too) and its
-     * pending confirmations cancelled.
+     * The repositories are removed, then the queued items retired (after the removed rows were
+     * appended, so those leave the queue too) and the pending confirmations cancelled; the
+     * installation is marked uninstalled last, so a failed step leaves it to be retried.
      *
      * @return void
      */
@@ -58,10 +58,10 @@ class InstallationRevokerTest extends TestCase
         $report = $revoker->revoke(self::INSTALLATION_ID, 'token request answered 404');
 
         $expected   = [];
-        $expected[] = sprintf('markInstallationUninstalled:%d', self::INSTALLATION_ID);
         $expected[] = sprintf('markRepositoriesRemoved:%d:installation_revoker:2.2.0', self::INSTALLATION_ID);
         $expected[] = sprintf('retireQueuedItems:%d', self::INSTALLATION_ID);
         $expected[] = sprintf('cancelPendingConfirmations:%d', self::INSTALLATION_ID);
+        $expected[] = sprintf('markInstallationUninstalled:%d', self::INSTALLATION_ID);
         $this->assertSame($expected, $repository->calls);
         $this->assertTrue($report['installationMarked']);
         $this->assertSame(3, $report['repositoriesRemoved']);

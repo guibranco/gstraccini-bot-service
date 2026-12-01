@@ -17,6 +17,8 @@ class InstallationGuardTest extends TestCase
 {
     private const GONE_ID = 184790140;
 
+    private const OTHER_ID = 31337;
+
     /**
      * The guard under test, with a recording revoker.
      *
@@ -77,7 +79,7 @@ class InstallationGuardTest extends TestCase
      *
      * @return void
      */
-    public function testRetiresGoneInstallationAndSkipsItsOtherItems(): void
+    public function testRetiresGoneAndSkipsItsItems(): void
     {
         $guarded = $this->guard->guard($this->handler(null));
 
@@ -88,7 +90,7 @@ class InstallationGuardTest extends TestCase
         $this->assertSame([self::GONE_ID], $this->revoker->revoked);
         $this->assertSame([self::GONE_ID, 7], $this->handled);
 
-    }//end testRetiresGoneInstallationAndSkipsItsOtherItems()
+    }//end testRetiresGoneAndSkipsItsItems()
 
 
     /**
@@ -129,6 +131,27 @@ class InstallationGuardTest extends TestCase
 
 
     /**
+     * A token 404 for another installation than the item's still fails the item, and nothing is
+     * retired.
+     *
+     * @return void
+     */
+    public function testOtherInstallationGoneFailsTheItem(): void
+    {
+        $guarded = $this->guard->guard($this->handler(null));
+
+        $this->expectException(InstallationNotFoundException::class);
+
+        try {
+            $guarded($this->item(self::OTHER_ID));
+        } finally {
+            $this->assertSame([], $this->revoker->revoked);
+        }
+
+    }//end testOtherInstallationGoneFailsTheItem()
+
+
+    /**
      * A new batch handles the installation again (readTable() leaves it out from then on).
      *
      * @return void
@@ -147,8 +170,9 @@ class InstallationGuardTest extends TestCase
 
 
     /**
-     * A handler that records the installations it is called for and fails for the gone installation: with
-     * InstallationNotFoundException (null), the same wrapped ('wrap'), or another failure ('other').
+     * A handler that records the installations it is called for. For the gone installation it fails
+     * with InstallationNotFoundException (null), the same wrapped ('wrap'), or another failure
+     * ('other'); for OTHER_ID it fails because the gone installation's token was refused.
      *
      * @param string|null $failure How it fails for the gone installation.
      *
@@ -158,6 +182,10 @@ class InstallationGuardTest extends TestCase
     {
         return function (object $item) use ($failure): void {
             $this->handled[] = $item->InstallationId;
+            if ($item->InstallationId === self::OTHER_ID) {
+                throw new InstallationNotFoundException(self::GONE_ID);
+            }
+
             if ($item->InstallationId !== self::GONE_ID) {
                 return;
             }
