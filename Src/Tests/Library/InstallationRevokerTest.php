@@ -12,6 +12,9 @@ use PHPUnit\Framework\TestCase;
  */
 class InstallationRevokerTest extends TestCase
 {
+    private const INSTALLATION_ID = 184790140;
+
+
     /**
      * Gives the revoker a log stream to write to.
      *
@@ -49,24 +52,21 @@ class InstallationRevokerTest extends TestCase
      */
     public function testRetiresEverythingOfTheInstallation(): void
     {
-        $repository = new RecordingUninstalledInstallationRepository();
-        $revoker    = new InstallationRevoker("2.2.0", $repository);
+        $repository = new FakeUninstalledRepository();
+        $revoker    = new InstallationRevoker('2.2.0', $repository);
 
-        $report = $revoker->revoke(184790140, "token request answered 404");
+        $report = $revoker->revoke(self::INSTALLATION_ID, 'token request answered 404');
 
-        $this->assertSame(
-            [
-                "markInstallationUninstalled:184790140",
-                "markRepositoriesRemoved:184790140:installation_revoker:2.2.0",
-                "retireQueuedItems:184790140",
-                "cancelPendingConfirmations:184790140",
-            ],
-            $repository->calls
-        );
-        $this->assertTrue($report["installationMarked"]);
-        $this->assertSame(3, $report["repositoriesRemoved"]);
-        $this->assertSame(["github_pull_requests" => 5, "github_issues" => 2], $report["queuedItemsRetired"]);
-        $this->assertSame(1, $report["pendingConfirmationsCancelled"]);
+        $expected   = [];
+        $expected[] = sprintf('markInstallationUninstalled:%d', self::INSTALLATION_ID);
+        $expected[] = sprintf('markRepositoriesRemoved:%d:installation_revoker:2.2.0', self::INSTALLATION_ID);
+        $expected[] = sprintf('retireQueuedItems:%d', self::INSTALLATION_ID);
+        $expected[] = sprintf('cancelPendingConfirmations:%d', self::INSTALLATION_ID);
+        $this->assertSame($expected, $repository->calls);
+        $this->assertTrue($report['installationMarked']);
+        $this->assertSame(3, $report['repositoriesRemoved']);
+        $this->assertSame(7, array_sum($report['queuedItemsRetired']));
+        $this->assertSame(1, $report['confirmationsCancelled']);
 
     }//end testRetiresEverythingOfTheInstallation()
 
@@ -80,13 +80,13 @@ class InstallationRevokerTest extends TestCase
     {
         global $logStream;
 
-        (new InstallationRevoker("2.2.0", new RecordingUninstalledInstallationRepository()))->revoke(7, "gone");
+        (new InstallationRevoker('2.2.0', new FakeUninstalledRepository()))->revoke(7, 'gone');
 
-        $entries = $logStream->warnings();
-        $this->assertCount(1, $entries);
-        $this->assertSame(7, $entries[0]["context"]["installationId"]);
-        $this->assertSame(7, $entries[0]["context"]["itemsRetired"]);
-        $this->assertSame("installations", $entries[0]["category"]);
+        $warnings = $logStream->warnings();
+        $this->assertCount(1, $warnings);
+        $this->assertSame(7, $warnings[0]['context']['installationId']);
+        $this->assertSame(7, $warnings[0]['context']['itemsRetired']);
+        $this->assertSame('installations', $warnings[0]['category']);
 
     }//end testLogsTheRetirement()
 
@@ -97,9 +97,15 @@ class InstallationRevokerTest extends TestCase
 /**
  * Records the writes instead of running them.
  */
-class RecordingUninstalledInstallationRepository extends UninstalledInstallationRepository
+class FakeUninstalledRepository extends UninstalledInstallationRepository
 {
-    /** @var string[] */
+    private const REPOSITORIES_REMOVED = 3;
+
+    /**
+     * The writes asked for, in order.
+     *
+     * @var array<string>
+     */
     public array $calls = [];
 
 
@@ -112,6 +118,13 @@ class RecordingUninstalledInstallationRepository extends UninstalledInstallation
     }//end __construct()
 
 
+    /**
+     * Records the call.
+     *
+     * @param integer $installationId The installation.
+     *
+     * @return boolean Always true.
+     */
     public function markInstallationUninstalled(int $installationId): bool
     {
         $this->calls[] = "markInstallationUninstalled:{$installationId}";
@@ -120,22 +133,48 @@ class RecordingUninstalledInstallationRepository extends UninstalledInstallation
     }//end markInstallationUninstalled()
 
 
-    public function markRepositoriesRemoved(int $installationId, string $webhooksHandlerVersion): int
+    /**
+     * Records the call.
+     *
+     * @param integer $installationId The installation.
+     * @param string  $handlerVersion Stamped on the rows written.
+     *
+     * @return integer Three repositories.
+     */
+    public function markRepositoriesRemoved(int $installationId, string $handlerVersion): int
     {
-        $this->calls[] = "markRepositoriesRemoved:{$installationId}:{$webhooksHandlerVersion}";
-        return 3;
+        $this->calls[] = "markRepositoriesRemoved:{$installationId}:{$handlerVersion}";
+        return self::REPOSITORIES_REMOVED;
 
     }//end markRepositoriesRemoved()
 
 
+    /**
+     * Records the call.
+     *
+     * @param integer $installationId The installation.
+     *
+     * @return array<string, integer> Five pull requests and two issues.
+     */
     public function retireQueuedItems(int $installationId): array
     {
         $this->calls[] = "retireQueuedItems:{$installationId}";
-        return ["github_pull_requests" => 5, "github_issues" => 2];
+        $retired = [];
+        $retired['github_pull_requests'] = 5;
+        $retired['github_issues'] = 2;
+
+        return $retired;
 
     }//end retireQueuedItems()
 
 
+    /**
+     * Records the call.
+     *
+     * @param integer $installationId The installation.
+     *
+     * @return integer One confirmation.
+     */
     public function cancelPendingConfirmations(int $installationId): int
     {
         $this->calls[] = "cancelPendingConfirmations:{$installationId}";

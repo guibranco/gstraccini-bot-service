@@ -2,6 +2,7 @@
 
 namespace GuiBranco\GStracciniBot\Library;
 
+
 /**
  * Keeps track of the bot comments waiting for a user confirmation in the
  * `pending_confirmations` table (created by a migration in the webhooks
@@ -152,23 +153,6 @@ class PendingConfirmationStore
 
 
     /**
-     * Cancels every pending confirmation of an installation (the app was uninstalled).
-     *
-     * @param integer $installationId The installation.
-     * @param string  $resolution     Why.
-     *
-     * @return integer How many rows changed.
-     *
-     * @throws DatabaseException When the database can't be written.
-     */
-    public function cancelForInstallation(int $installationId, string $resolution): int
-    {
-        return $this->close('InstallationId = ?', PendingConfirmation::STATUS_CANCELLED, $resolution, 'i', $installationId);
-
-    }//end cancelForInstallation()
-
-
-    /**
      * The pending confirmations due for a reminder: created, and last reminded, at
      * least `$intervalSeconds` ago, with fewer than `$maxReminders` reminders, least recently attempted first.
      *
@@ -262,7 +246,7 @@ class PendingConfirmationStore
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function markReminded(int $sequence, bool $posted = true): void
+    public function markReminded(int $sequence, bool $posted=true): void
     {
         $table     = self::TABLE;
         $increment = 0;

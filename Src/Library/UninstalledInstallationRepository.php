@@ -2,52 +2,34 @@
 
 namespace GuiBranco\GStracciniBot\Library;
 
-use GuiBranco\GStracciniBot\Library\Sync\InstallationsSyncRepository;
 use GuiBranco\GStracciniBot\Library\Sync\RepositoriesSyncRepository;
 use GuiBranco\GStracciniBot\Library\Sync\SyncRepositoryBase;
 
 /**
- * The database writes that retire an installation GitHub no longer knows, against the shared
- * tables owned by the `webhooks` project. Nothing here deletes a row: the installation is marked
+ * The database side of uninstalled installations, against the shared tables owned by the
+ * `webhooks` project: the writes that retire one (InstallationRevoker) and the filter that keeps
+ * its queued items out of readTable(). Nothing here deletes a row: the installation is marked
  * uninstalled (Status '0', the `installation` `deleted` event's write), its repositories get the
- * `deleted`/`removed` row the syncs append, and its queued items are moved out of the queue.
+ * `deleted`/`removed` row the syncs append, and its queued items are moved out of the queues.
  */
 class UninstalledInstallationRepository extends SyncRepositoryBase
 {
+    private const INSTALLATIONS_TABLE = 'github_installations';
+
     /**
-     * The worker queues whose rows carry the installation they belong to. github_users has no
-     * InstallationId; github_installations is kept up to date through its Status column.
+     * `github_repositories` and `github_installations` access.
+     *
+     * @var RepositoriesSyncRepository
      */
-    public const QUEUE_TABLES = [
-        'github_branches',
-        'github_comments',
-        'github_installations',
-        'github_issues',
-        'github_pull_requests',
-        'github_pushes',
-        'github_repositories',
-    ];
-
-    private InstallationsSyncRepository $installations;
-
     private RepositoriesSyncRepository $repositories;
 
-    private PendingConfirmationStore $pendingConfirmations;
-
 
     /**
-     * @param InstallationsSyncRepository|null $installations        `github_installations` access.
-     * @param RepositoriesSyncRepository|null  $repositories         `github_repositories` access.
-     * @param PendingConfirmationStore|null    $pendingConfirmations `pending_confirmations` access.
+     * Builds the database access it delegates to.
      */
-    public function __construct(
-        ?InstallationsSyncRepository $installations = null,
-        ?RepositoriesSyncRepository $repositories = null,
-        ?PendingConfirmationStore $pendingConfirmations = null
-    ) {
-        $this->installations        = ($installations ?? new InstallationsSyncRepository());
-        $this->repositories         = ($repositories ?? new RepositoriesSyncRepository());
-        $this->pendingConfirmations = ($pendingConfirmations ?? new PendingConfirmationStore());
+    public function __construct()
+    {
+        $this->repositories = new RepositoriesSyncRepository();
 
     }//end __construct()
 
@@ -61,12 +43,7 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
      */
     public function markInstallationUninstalled(int $installationId): bool
     {
-        $sequence = $this->installations->getLatestInstallationSequence($installationId);
-        if ($sequence === null) {
-            return false;
-        }
-
-        return $this->installations->markInstallationRemoved($sequence);
+        return $this->repositories->markInstallationUninstalled($installationId);
 
     }//end markInstallationUninstalled()
 
@@ -75,16 +52,16 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
      * Appends the `deleted`/`removed` row for every repository still registered as active for the
      * installation, so the hourly repositories sync stops picking them.
      *
-     * @param integer $installationId         The installation.
-     * @param string  $webhooksHandlerVersion Stamped on the rows written.
+     * @param integer $installationId The installation.
+     * @param string  $handlerVersion Stamped on the rows written.
      *
      * @return integer How many repositories were marked removed.
      */
-    public function markRepositoriesRemoved(int $installationId, string $webhooksHandlerVersion): int
+    public function markRepositoriesRemoved(int $installationId, string $handlerVersion): int
     {
         $repositoryIds = $this->repositories->getActiveRepositoryIdsForInstallation($installationId);
         foreach ($repositoryIds as $repositoryId) {
-            $this->repositories->markRepositoryRemoved($repositoryId, $installationId, $webhooksHandlerVersion);
+            $this->repositories->markRepositoryRemoved($repositoryId, $installationId, $handlerVersion);
         }
 
         return count($repositoryIds);
@@ -105,14 +82,15 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
     public function retireQueuedItems(int $installationId): array
     {
         $retired = [];
-        foreach (self::QUEUE_TABLES as $table) {
+        foreach ($this->queueTables() as $table) {
             $mysqli = connectToDatabase();
-            $sql    = "UPDATE `{$table}`
-                       SET ProcessingState = 'PROCESSED', ProcessedDate = NOW(), UpdatedAt = UpdatedAt
-                       WHERE InstallationId = ?
-                         AND (ProcessingState IN ('NEW', 'RE_REQUESTED', 'UPDATED', 'IDLE')
-                              OR (ProcessingState = 'PROCESSING' AND ProcessingDate <= NOW() - INTERVAL 1 HOUR))";
-            $stmt   = $mysqli->prepare($sql);
+            $stmt   = $mysqli->prepare(
+                "UPDATE `{$table}`
+                SET ProcessingState = 'PROCESSED', ProcessedDate = NOW(), UpdatedAt = UpdatedAt
+                WHERE InstallationId = ?
+                    AND (ProcessingState IN ('NEW', 'RE_REQUESTED', 'UPDATED', 'IDLE')
+                        OR (ProcessingState = 'PROCESSING' AND ProcessingDate <= NOW() - INTERVAL 1 HOUR))"
+            );
             $stmt->bind_param('i', $installationId);
             $retired[$table] = $this->executeAndClose($stmt, $mysqli);
         }
@@ -131,23 +109,33 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
      */
     public function cancelPendingConfirmations(int $installationId): int
     {
-        return $this->pendingConfirmations->cancelForInstallation($installationId, PendingConfirmation::RESOLUTION_UNINSTALLED);
+        $cancelled = PendingConfirmation::STATUS_CANCELLED;
+        $pending   = PendingConfirmation::STATUS_PENDING;
+        $mysqli    = connectToDatabase();
+        $stmt      = $mysqli->prepare(
+            "UPDATE pending_confirmations
+            SET Status = ?, Resolution = 'uninstalled', ResolvedAt = NOW()
+            WHERE Status = ? AND InstallationId = ?"
+        );
+        $stmt->bind_param('ssi', $cancelled, $pending, $installationId);
+
+        return $this->executeAndClose($stmt, $mysqli);
 
     }//end cancelPendingConfirmations()
 
 
     /**
-     * Whether readTable() leaves out the uninstalled installations' rows of a queue: those whose rows
-     * carry an InstallationId, except github_installations itself, whose own events (e.g. `deleted`)
-     * still go through the installations handler.
+     * Whether readTable() leaves out the uninstalled installations' rows of a queue: those whose
+     * rows carry an InstallationId, except github_installations itself, whose own events
+     * (e.g. `deleted`) still go through the installations handler.
      *
-     * @param string $tableName The queue table.
+     * @param string $table The queue table.
      *
      * @return boolean
      */
-    public static function isInstallationScopedQueue(string $tableName): bool
+    public function isInstallationScopedQueue(string $table): bool
     {
-        return in_array($tableName, self::QUEUE_TABLES, true) === true && $tableName !== 'github_installations';
+        return in_array($table, $this->queueTables(), true) === true && $table !== self::INSTALLATIONS_TABLE;
 
     }//end isInstallationScopedQueue()
 
@@ -156,55 +144,78 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
      * The condition readTable() adds to leave out the rows of uninstalled installations, for the
      * queues isInstallationScopedQueue() names.
      *
-     * @param string            $tableName                  The queue table.
-     * @param array<int|string> $uninstalledInstallationIds The installations to leave out.
+     * @param string            $table           The queue table.
+     * @param array<int|string> $installationIds The installations to leave out.
      *
      * @return string The condition, starting with " AND ", or "" when there is nothing to leave out.
      */
-    public static function buildQueueFilter(string $tableName, array $uninstalledInstallationIds): string
+    public function buildQueueFilter(string $table, array $installationIds): string
     {
-        if (self::isInstallationScopedQueue($tableName) === false || empty($uninstalledInstallationIds) === true) {
+        if ($this->isInstallationScopedQueue($table) === false || empty($installationIds) === true) {
             return '';
         }
 
-        $ids = implode(',', array_map('intval', $uninstalledInstallationIds));
+        $ids = implode(',', array_map('intval', $installationIds));
         return " AND (InstallationId IS NULL OR InstallationId NOT IN ({$ids}))";
 
     }//end buildQueueFilter()
 
 
     /**
-     * The installations whose most recent row says they are uninstalled (Status '0'). A plain read,
-     * run outside readTable()'s locking transaction so it never locks github_installations rows.
+     * The installations whose most recent row says they are uninstalled (Status '0'). A plain
+     * read, run outside readTable()'s locking transaction so it never locks github_installations rows.
      *
      * @return array<integer> The installation ids.
      */
-    public static function findUninstalledInstallationIds(): array
+    public function findUninstalledIds(): array
     {
         $mysqli = connectToDatabase();
-        $sql    = "SELECT i.InstallationId
-                   FROM github_installations i
-                   INNER JOIN (
-                       SELECT InstallationId, MAX(Sequence) AS MaxSequence
-                       FROM github_installations
-                       GROUP BY InstallationId
-                   ) latest ON latest.InstallationId = i.InstallationId AND latest.MaxSequence = i.Sequence
-                   WHERE i.Status = '0'";
+        $result = $this->queryOrFail(
+            $mysqli,
+            "SELECT i.InstallationId
+            FROM github_installations i
+            INNER JOIN (
+                SELECT InstallationId, MAX(Sequence) AS MaxSequence
+                FROM github_installations
+                GROUP BY InstallationId
+            ) latest ON latest.InstallationId = i.InstallationId AND latest.MaxSequence = i.Sequence
+            WHERE i.Status = '0'"
+        );
 
-        $result = $mysqli->query($sql);
-        $ids    = [];
-        if ($result !== false) {
-            while ($row = $result->fetch_assoc()) {
-                $ids[] = (int) $row['InstallationId'];
-            }
-
-            $result->close();
+        $ids = [];
+        $row = $result->fetch_assoc();
+        while ($row !== null) {
+            $ids[] = (int) $row['InstallationId'];
+            $row   = $result->fetch_assoc();
         }
 
+        $result->close();
         $mysqli->close();
         return $ids;
 
-    }//end findUninstalledInstallationIds()
+    }//end findUninstalledIds()
+
+
+    /**
+     * The worker queues whose rows carry the installation they belong to. github_users has no
+     * InstallationId.
+     *
+     * @return array<string> The tables.
+     */
+    private function queueTables(): array
+    {
+        $tables   = [];
+        $tables[] = 'github_branches';
+        $tables[] = 'github_comments';
+        $tables[] = self::INSTALLATIONS_TABLE;
+        $tables[] = 'github_issues';
+        $tables[] = 'github_pull_requests';
+        $tables[] = 'github_pushes';
+        $tables[] = 'github_repositories';
+
+        return $tables;
+
+    }//end queueTables()
 
 
 }//end class

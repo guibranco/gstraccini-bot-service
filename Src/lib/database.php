@@ -51,8 +51,9 @@ function readTable($tableName): ?array
     // Leave out the items of uninstalled installations (see InstallationRevoker). Read before the
     // locking transaction below, so github_installations rows are never locked by it.
     $installationsFilter = "";
-    if (UninstalledInstallationRepository::isInstallationScopedQueue($tableName) === true) {
-        $installationsFilter = UninstalledInstallationRepository::buildQueueFilter($tableName, UninstalledInstallationRepository::findUninstalledInstallationIds());
+    $uninstalled = new UninstalledInstallationRepository();
+    if ($uninstalled->isInstallationScopedQueue($tableName) === true) {
+        $installationsFilter = $uninstalled->buildQueueFilter($tableName, $uninstalled->findUninstalledIds());
     }
 
     $mysqli = connectToDatabase();

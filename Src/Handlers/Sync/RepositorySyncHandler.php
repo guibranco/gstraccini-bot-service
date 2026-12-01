@@ -7,7 +7,6 @@ use GuiBranco\GStracciniBot\Handlers\Checkup\IssuesCheckupHandler;
 use GuiBranco\GStracciniBot\Handlers\Checkup\PullRequestsCheckupHandler;
 use GuiBranco\GStracciniBot\Library\Checkup\CheckupRepository;
 use GuiBranco\GStracciniBot\Library\Checkup\GitHubCollectionFetcher;
-use GuiBranco\GStracciniBot\Library\InstallationRevoker;
 use GuiBranco\GStracciniBot\Library\Sync\IntervalSchedule;
 use GuiBranco\GStracciniBot\Library\Sync\RepositoriesSyncRepository;
 use GuiBranco\GStracciniBot\Library\Sync\RepositoryMetadata;
@@ -45,10 +44,8 @@ use GuiBranco\GStracciniBot\Library\LogsToStream;
  *    (BranchesCheckupHandler); ones GitHub no longer has get the `delete`
  *    event's write, which queues them for the branches handler.
  *
- * A repository whose installation no longer exists (token request 404)
- * retires the whole installation (InstallationRevoker: marked uninstalled,
- * every repository removed, queued items retired). One that the
- * installation can no longer access (token request 422, or the
+ * A repository whose installation no longer exists (token request 404), or
+ * that the installation can no longer access (token request 422, or the
  * repository itself 404), gets the `deleted`/`removed` row the installations
  * handler appends and drops out of the queue. Any other failure is logged
  * and counted; since the LastSyncDate claim already happened, the repository
@@ -76,7 +73,6 @@ class RepositorySyncHandler
     private BranchesCheckupHandler $branchesHandler;
     private bool $dryRun;
     private string $webhooksHandlerVersion;
-    private InstallationRevoker $revoker;
 
     /** @var array<string, array<string, int>> */
     private array $report = [];
@@ -87,8 +83,7 @@ class RepositorySyncHandler
         string $version,
         ?RepositoriesSyncRepository $repository = null,
         ?CheckupRepository $checkupRepository = null,
-        ?GitHubCollectionFetcher $fetcher = null,
-        ?InstallationRevoker $revoker = null
+        ?GitHubCollectionFetcher $fetcher = null
     ) {
         $checkupRepository = $checkupRepository ?? new CheckupRepository();
 
@@ -96,7 +91,6 @@ class RepositorySyncHandler
         $this->fetcher = $fetcher ?? new GitHubCollectionFetcher($throttleSeconds, true);
         $this->dryRun = $dryRun;
         $this->webhooksHandlerVersion = self::LOG_CHANNEL . ":" . $version;
-        $this->revoker = $revoker ?? new InstallationRevoker($version);
 
         $this->pullRequestsHandler = new PullRequestsCheckupHandler($checkupRepository, $this->fetcher, $dryRun, $this->webhooksHandlerVersion);
         $this->issuesHandler = new IssuesCheckupHandler($checkupRepository, $this->fetcher, $dryRun, $this->webhooksHandlerVersion);
@@ -118,7 +112,7 @@ class RepositorySyncHandler
         $repository = $repository ?? new RepositoriesSyncRepository();
         $schedule = new IntervalSchedule(
             self::SCHEDULE_INTERVAL_SECONDS,
-            static fn (): ?int => $repository->getSecondsSinceLastRepositoryClaim()
+            static fn(): ?int => $repository->getSecondsSinceLastRepositoryClaim()
         );
 
         return new ScheduledJob(
@@ -216,7 +210,7 @@ class RepositorySyncHandler
         $tokenResponse = requestInstallationAccessToken((string) $installationId, [$repositoryId]);
         $tokenStatus = $tokenResponse->getStatusCode();
         if ($tokenStatus === 404) {
-            $this->retireInstallation($row, $installationId);
+            $this->markRemoved($row, "Installation #{$installationId} no longer exists");
             return;
         }
         if ($tokenStatus === 422) {
@@ -311,7 +305,7 @@ class RepositorySyncHandler
         $result = $this->pullRequestsHandler->check($context);
         $this->accumulate("pullRequests", $result);
 
-        $openNumbers = array_map(static fn (object $pullRequest): int => (int) $pullRequest->number, $result["contexts"]);
+        $openNumbers = array_map(static fn(object $pullRequest): int => (int) $pullRequest->number, $result["contexts"]);
 
         foreach ($this->repository->getOpenPullRequests($context->owner, $context->name) as $stored) {
             $number = (int) $stored->Number;
@@ -341,7 +335,7 @@ class RepositorySyncHandler
         $result = $this->issuesHandler->check($context);
         $this->accumulate("issues", $result);
 
-        $openNumbers = array_map(static fn (object $issue): int => (int) $issue->number, $result["contexts"]);
+        $openNumbers = array_map(static fn(object $issue): int => (int) $issue->number, $result["contexts"]);
 
         foreach ($this->repository->getOpenIssues($context->owner, $context->name) as $stored) {
             $number = (int) $stored->Number;
@@ -371,7 +365,7 @@ class RepositorySyncHandler
         $result = $this->branchesHandler->check($context);
         $this->accumulate("branches", $result);
 
-        $refs = array_map(static fn (object $branch): string => (string) $branch->ref, $result["contexts"]);
+        $refs = array_map(static fn(object $branch): string => (string) $branch->ref, $result["contexts"]);
 
         foreach ($this->repository->getBranchRefs($context->owner, $context->name) as $ref) {
             if ($ref === $context->defaultBranch || in_array($ref, $refs, true)) {
@@ -388,23 +382,6 @@ class RepositorySyncHandler
         if (empty($refs)) {
             $this->logToStream("debug", 'No branches besides {defaultBranch} on GitHub for {repo}', ["repo" => "{$context->owner}/{$context->name}", "defaultBranch" => $context->defaultBranch]);
         }
-    }
-
-    /**
-     * The installation no longer exists: retires it as a whole (InstallationRevoker), so its other
-     * repositories leave the hourly queue now instead of being found gone one per hour.
-     */
-    private function retireInstallation(object $row, int $installationId): void
-    {
-        $reason = "Installation #{$installationId} no longer exists";
-        if ($this->dryRun) {
-            $this->markRemoved($row, $reason);
-            return;
-        }
-
-        $this->logToStream("warning", 'Repository {repo}: {reason} — retiring the installation', ["repo" => $row->FullName, "repositoryId" => (int) $row->Id, "installationId" => $installationId, "reason" => $reason]);
-        $report = $this->revoker->revoke($installationId, "access token request answered 404 while syncing {$row->FullName}");
-        $this->report["repositories"]["removed"] += max(1, $report["repositoriesRemoved"]);
     }
 
     private function markRemoved(object $row, string $reason): void

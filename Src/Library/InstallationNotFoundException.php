@@ -2,8 +2,6 @@
 
 namespace GuiBranco\GStracciniBot\Library;
 
-use Throwable;
-
 /**
  * Thrown when GitHub answers 404 to `POST /app/installations/{id}/access_tokens`: the installation
  * no longer exists (the app was uninstalled, or the account was deleted), so no token can ever be
@@ -11,36 +9,28 @@ use Throwable;
  */
 class InstallationNotFoundException extends InstallationTokenException
 {
+    private const HTTP_NOT_FOUND = 404;
+
     /**
-     * @param integer        $installationId The installation GitHub no longer knows.
-     * @param Throwable|null $previous       The cause, if any.
+     * The installation GitHub no longer knows.
+     *
+     * @var integer
      */
-    public function __construct(public readonly int $installationId, ?Throwable $previous = null)
+    public readonly int $installationId;
+
+
+    /**
+     * Builds the exception for an installation.
+     *
+     * @param integer $installationId The installation GitHub no longer knows.
+     */
+    public function __construct(int $installationId)
     {
-        parent::__construct("Installation #{$installationId} no longer exists (GitHub answered 404 to the access token request).", 404, $previous);
+        $message = "Installation #{$installationId} no longer exists (its access token request answered 404).";
+        parent::__construct($message, self::HTTP_NOT_FOUND);
+        $this->installationId = $installationId;
 
     }//end __construct()
-
-
-    /**
-     * Finds an InstallationNotFoundException in a failure or the failures that caused it, so a handler
-     * that wraps the exception it got still lets the caller see the installation is gone.
-     *
-     * @param Throwable $failure The failure.
-     *
-     * @return self|null The exception, or null when the installation isn't what failed.
-     */
-    public static function findIn(Throwable $failure): ?self
-    {
-        for ($current = $failure; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof self) {
-                return $current;
-            }
-        }
-
-        return null;
-
-    }//end findIn()
 
 
 }//end class

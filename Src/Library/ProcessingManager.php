@@ -22,15 +22,11 @@ class ProcessingManager
     private array $scheduledJobs = [];
 
     /**
-     * Installations found gone (token request 404) in the current batch, so their other items in
-     * it are dropped without asking GitHub again. Reset every batch: from the next one on,
-     * readTable() leaves them out, and a reactivated installation is picked up again.
+     * Retires the installations GitHub no longer knows, around each batch's handler.
      *
-     * @var array<int, true>
+     * @var InstallationGuard
      */
-    private array $uninstalledInstallations = [];
-
-    private ?InstallationRevoker $revoker;
+    private InstallationGuard $installationGuard;
 
     /** Whether the last batch ran a scheduled job (so the daemon pings HealthChecks right after it). */
     private bool $scheduledJobRanInLastBatch = false;
@@ -48,11 +44,10 @@ class ProcessingManager
     * @param HealthChecks $healthChecks Health monitoring instance
     * @param Logger $logger Logger instance
     * @param LogStream|null $logStream Real-time log stream instance
-    * @param InstallationRevoker|null $revoker Retires an installation GitHub no longer knows; built when first needed
     * @throws \InvalidArgumentException If entity name is invalid
     * @throws \RuntimeException If config loading fails
     */
-    public function __construct(string $entity, HealthChecks $healthChecks, Logger $logger, ?LogStream $logStream = null, ?InstallationRevoker $revoker = null)
+    public function __construct(string $entity, HealthChecks $healthChecks, Logger $logger, ?LogStream $logStream = null)
     {
         if (empty($entity)) {
             throw new InvalidArgumentException('Entity name cannot be empty');
@@ -65,7 +60,7 @@ class ProcessingManager
         $this->healthChecks = $healthChecks;
         $this->logger = $logger;
         $this->logStream = $logStream;
-        $this->revoker = $revoker;
+        $this->installationGuard = new InstallationGuard();
 
         $this->healthChecks->setHeaders([constant("USER_AGENT"), "Content-Type: application/json; charset=utf-8"]);
 
@@ -376,9 +371,9 @@ class ProcessingManager
 
     private function process(callable $handler): void
     {
-        $this->uninstalledInstallations = [];
         $items = readTable("github_{$this->entity}");
-        $processOne = fn ($item) => $this->processItem($item, $handler);
+        $guardedHandler = $this->installationGuard->guard($handler);
+        $processOne = fn ($item) => $this->processItem($item, $guardedHandler);
         (new BatchProcessor())->processEach(($items ?? []), $processOne);
     }
 
@@ -422,19 +417,6 @@ class ProcessingManager
         $this->currentItem['traceId'] = $traceId;
 
         try {
-            $installationId = (int) ($item->InstallationId ?? 0);
-            if (isset($this->uninstalledInstallations[$installationId]) === true) {
-                $context['installationId'] = $installationId;
-                $this->logStream?->info(
-                    'Skipping item {item}: installation #{installationId} no longer exists',
-                    $context,
-                    $this->entity,
-                    $traceId
-                );
-                $this->finalize($table, $item->Sequence, $context, $traceId);
-                return;
-            }
-
             $this->logStream?->info(
                 'Processing item {item}',
                 $context,
@@ -442,14 +424,18 @@ class ProcessingManager
                 $traceId
             );
             $handler($item);
-            $this->finalize($table, $item->Sequence, $context, $traceId);
-        } catch (\Throwable $e) {
-            $gone = InstallationNotFoundException::findIn($e);
-            if ($gone !== null && $this->retireInstallation($gone, $e, $context, $traceId) === true) {
-                $this->finalize($table, $item->Sequence, $context, $traceId);
-                return;
+            $finalizeResult = finalizeProcessing($table, $item->Sequence);
+            if ($finalizeResult === true) {
+                $this->logStream?->info(
+                    'Item processed {item}',
+                    $context,
+                    $this->entity,
+                    $traceId
+                );
+            } else {
+                $this->reportFinalizeConflict($table, $item->Sequence, $context, $traceId);
             }
-
+        } catch (\Throwable $e) {
             // Throwable, not Exception: a TypeError or Error thrown by a handler is a failed item too.
             $this->logger->log(
                 "Failed to process item {$itemDesc}: {$e->getMessage()}.",
@@ -474,73 +460,6 @@ class ProcessingManager
             $this->currentItem = null;
         }
     }
-
-
-    /**
-     * Marks an item processed, or logs why it couldn't be.
-     *
-     * @param string      $table    The queue table.
-     * @param int|string  $sequence The item's Sequence.
-     * @param array       $context  The item's log context.
-     * @param string|null $traceId  The delivery id used as trace id.
-     *
-     * @return void
-     */
-    private function finalize(string $table, $sequence, array $context, ?string $traceId): void
-    {
-        if (finalizeProcessing($table, $sequence) === true) {
-            $this->logStream?->info('Item processed {item}', $context, $this->entity, $traceId);
-            return;
-        }
-
-        $this->reportFinalizeConflict($table, $sequence, $context, $traceId);
-
-    }//end finalize()
-
-
-    /**
-     * Retires an installation GitHub no longer knows (InstallationRevoker), so its items stop
-     * failing every hour and it leaves the sync loops. The item that found out is then finalized
-     * by the caller instead of failing.
-     *
-     * @param InstallationNotFoundException $gone    What the token request answered.
-     * @param \Throwable                    $failure The item's failure, for the log.
-     * @param array                         $context The item's log context.
-     * @param string|null                   $traceId The delivery id used as trace id.
-     *
-     * @return bool True when the installation was retired; false when that failed too
-     *              (the item then fails as any other would).
-     */
-    private function retireInstallation(InstallationNotFoundException $gone, \Throwable $failure, array $context, ?string $traceId): bool
-    {
-        global $version;
-
-        $context['installationId'] = $gone->installationId;
-
-        try {
-            $this->revoker ??= new InstallationRevoker((string) ($version ?? "unknown"));
-            $this->revoker->revoke($gone->installationId, "access token request answered 404 while processing {$context['item']}");
-        } catch (\Throwable $e) {
-            $this->logStream?->error(
-                'Installation #{installationId} no longer exists, but it could not be retired: {error}',
-                (new LogContext(...$context))->withError($e)->toArray(),
-                $this->entity,
-                $traceId
-            );
-            return false;
-        }
-
-        $this->uninstalledInstallations[$gone->installationId] = true;
-        $this->logStream?->warning(
-            'Item {item} dropped: installation #{installationId} no longer exists ({error})',
-            (new LogContext(...$context))->withError($failure)->toArray(),
-            $this->entity,
-            $traceId
-        );
-
-        return true;
-
-    }//end retireInstallation()
 
 
     /**

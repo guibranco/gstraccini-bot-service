@@ -20,23 +20,33 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 class InstallationRevoker
 {
-    use LogsToStream;
-
     private const LOG_CHANNEL = 'installations';
 
+    /**
+     * The database writes.
+     *
+     * @var UninstalledInstallationRepository
+     */
     private UninstalledInstallationRepository $repository;
 
-    private string $webhooksHandlerVersion;
+    /**
+     * Stamped on the rows written.
+     *
+     * @var string
+     */
+    private string $handlerVersion;
 
 
     /**
-     * @param string                                 $version    The bot version, stamped on the rows written.
-     * @param UninstalledInstallationRepository|null $repository Database access; built when omitted.
+     * Builds the revoker.
+     *
+     * @param string                            $version    The bot version, stamped on the rows written.
+     * @param UninstalledInstallationRepository $repository The database writes.
      */
-    public function __construct(string $version, ?UninstalledInstallationRepository $repository = null)
+    public function __construct(string $version, UninstalledInstallationRepository $repository)
     {
-        $this->repository             = ($repository ?? new UninstalledInstallationRepository());
-        $this->webhooksHandlerVersion = "installation_revoker:{$version}";
+        $this->repository     = $repository;
+        $this->handlerVersion = "installation_revoker:{$version}";
 
     }//end __construct()
 
@@ -47,25 +57,27 @@ class InstallationRevoker
      * @param integer $installationId The installation GitHub no longer knows.
      * @param string  $reason         Why, for the log.
      *
-     * @return array{installationMarked: bool, repositoriesRemoved: int, queuedItemsRetired: array<string, int>, pendingConfirmationsCancelled: int}
+     * @return array What was done: installationMarked, repositoriesRemoved, queuedItemsRetired (per table)
+     *               and confirmationsCancelled.
      */
     public function revoke(int $installationId, string $reason): array
     {
+        global $logStream;
+
         $report = [];
-        $report['installationMarked']            = $this->repository->markInstallationUninstalled($installationId);
-        $report['repositoriesRemoved']           = $this->repository->markRepositoriesRemoved($installationId, $this->webhooksHandlerVersion);
-        $report['queuedItemsRetired']            = $this->repository->retireQueuedItems($installationId);
-        $report['pendingConfirmationsCancelled'] = $this->repository->cancelPendingConfirmations($installationId);
+        $version = $this->handlerVersion;
+        $report['installationMarked']     = $this->repository->markInstallationUninstalled($installationId);
+        $report['repositoriesRemoved']    = $this->repository->markRepositoriesRemoved($installationId, $version);
+        $report['queuedItemsRetired']     = $this->repository->retireQueuedItems($installationId);
+        $report['confirmationsCancelled'] = $this->repository->cancelPendingConfirmations($installationId);
 
         $context = $report;
         $context['installationId'] = $installationId;
         $context['reason']         = $reason;
         $context['itemsRetired']   = array_sum($report['queuedItemsRetired']);
-        $this->logToStream(
-            'warning',
-            'Installation #{installationId} is gone ({reason}) — marked uninstalled, {repositoriesRemoved} repositories removed, {itemsRetired} queued items retired',
-            $context
-        );
+        $message  = 'Installation #{installationId} is gone ({reason}): marked uninstalled, ';
+        $message .= '{repositoriesRemoved} repositories removed, {itemsRetired} queued items retired';
+        $logStream?->warning($message, $context, self::LOG_CHANNEL);
 
         return $report;
 
