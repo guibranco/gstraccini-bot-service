@@ -71,6 +71,13 @@ class ReviewEffortEstimator
      */
     private PullRequestSizeLabeler $sizeLabeler;
 
+    /**
+     * Turns scores into levels and their names.
+     *
+     * @var ReviewEffortLevels
+     */
+    private ReviewEffortLevels $levels;
+
 
     /**
      * Creates the estimator.
@@ -80,6 +87,7 @@ class ReviewEffortEstimator
         $this->parser      = new ReviewEffortDiffParser();
         $this->classifier  = new ReviewEffortFileClassifier();
         $this->sizeLabeler = new PullRequestSizeLabeler();
+        $this->levels      = new ReviewEffortLevels();
 
     }//end __construct()
 
@@ -89,7 +97,7 @@ class ReviewEffortEstimator
      *
      * @param string $diff The pull request diff (application/vnd.github.v3.diff).
      *
-     * @return array<string, mixed> The score, bucket, files (heaviest first), modules, languages,
+     * @return array<string, mixed> The score, level, bucket, files (heaviest first), modules, languages,
      *                              riskyFiles, ignoredFiles, hunks, complexity and missingTests.
      */
     public function estimateDiff(string $diff): array
@@ -117,7 +125,7 @@ class ReviewEffortEstimator
      * @param integer $additions    The added lines.
      * @param integer $deletions    The deleted lines.
      *
-     * @return array<string, mixed> The score and bucket.
+     * @return array<string, mixed> The score, level and bucket.
      */
     public function estimateTotals(int $changedFiles, int $additions, int $deletions): array
     {
@@ -126,6 +134,7 @@ class ReviewEffortEstimator
 
         $estimate           = [];
         $estimate["score"]  = $score;
+        $estimate["level"]  = $this->levels->levelFor($score);
         $estimate["bucket"] = $this->bucketFor($score);
 
         return $estimate;
@@ -134,7 +143,7 @@ class ReviewEffortEstimator
 
 
     /**
-     * The bucket of a score: the heaviest whose minimum the score reaches.
+     * The bucket of a score: the display name of its level.
      *
      * @param float $score The effort score.
      *
@@ -142,35 +151,9 @@ class ReviewEffortEstimator
      */
     public function bucketFor(float $score): string
     {
-        $bucket = "";
-        foreach ($this->buckets() as $name => $minimum) {
-            if ($score >= $minimum) {
-                $bucket = $name;
-            }
-        }
-
-        return $bucket;
+        return $this->levels->nameOf($this->levels->levelFor($score));
 
     }//end bucketFor()
-
-
-    /**
-     * The effort buckets, from the lightest, with the minimum score of each.
-     *
-     * @return array<string, float>
-     */
-    private function buckets(): array
-    {
-        $buckets = [];
-        $buckets["⚡ Trivial (~5 min)"]   = 0.0;
-        $buckets["☕ Light (~15 min)"]    = 5.0;
-        $buckets["🧠 Moderate (~30 min)"] = 15.0;
-        $buckets["🔍 Heavy (~1 h)"]       = 35.0;
-        $buckets["🪓 Very heavy (consider splitting)"] = 70.0;
-
-        return $buckets;
-
-    }//end buckets()
 
 
     /**
@@ -287,6 +270,7 @@ class ReviewEffortEstimator
 
         $estimate                 = [];
         $estimate["score"]        = round($score, 1);
+        $estimate["level"]        = $this->levels->levelFor($estimate["score"]);
         $estimate["bucket"]       = $this->bucketFor($estimate["score"]);
         $estimate["files"]        = $files;
         $estimate["modules"]      = array_keys($summary["modules"]);

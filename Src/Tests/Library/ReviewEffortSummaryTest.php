@@ -143,6 +143,7 @@ class ReviewEffortSummaryTest extends TestCase
 
         $this->assertSame(15.0, $estimate["score"]);
         $this->assertSame("🧠 Moderate (~30 min)", $estimate["bucket"]);
+        $this->assertSame("moderate", $estimate["level"]);
 
     }//end testEstimateTotals()
 

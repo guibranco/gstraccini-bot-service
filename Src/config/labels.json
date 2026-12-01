@@ -495,6 +495,38 @@
       "textWithIcon": "size/XXL"
     }
   ],
+  "review_effort": [
+    {
+      "color": "#009900",
+      "description": "Denotes a PR estimated to take about 5 minutes to review.",
+      "text": "review-effort/trivial",
+      "textWithIcon": "review-effort/trivial"
+    },
+    {
+      "color": "#77bb00",
+      "description": "Denotes a PR estimated to take about 15 minutes to review.",
+      "text": "review-effort/light",
+      "textWithIcon": "review-effort/light"
+    },
+    {
+      "color": "#eebb00",
+      "description": "Denotes a PR estimated to take about 30 minutes to review.",
+      "text": "review-effort/moderate",
+      "textWithIcon": "review-effort/moderate"
+    },
+    {
+      "color": "#ee9900",
+      "description": "Denotes a PR estimated to take about an hour to review.",
+      "text": "review-effort/heavy",
+      "textWithIcon": "review-effort/heavy"
+    },
+    {
+      "color": "#ee0000",
+      "description": "Denotes a PR estimated to take over an hour to review; consider splitting it.",
+      "text": "review-effort/very-heavy",
+      "textWithIcon": "review-effort/very-heavy"
+    }
+  ],
   "apps": [
     {
       "color": "#db2777",
