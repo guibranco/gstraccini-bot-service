@@ -8,6 +8,7 @@ use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
 use GuiBranco\GStracciniBot\Library\BreakingChangeDetector;
 use GuiBranco\GStracciniBot\Library\BreakingChangePlanner;
 use GuiBranco\GStracciniBot\Library\DependencyFileLabelService;
+use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
@@ -18,7 +19,9 @@ use GuiBranco\GStracciniBot\Library\PullRequestCodeScanner;
 use GuiBranco\GStracciniBot\Library\PullRequestHeadWatcher;
 use GuiBranco\GStracciniBot\Library\PullRequestSizeLabeler;
 use GuiBranco\GStracciniBot\Library\RecreateRequester;
+use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\ReviewEffortEstimator;
+use GuiBranco\GStracciniBot\Library\ReviewEffortLevels;
 use GuiBranco\GStracciniBot\Library\ReviewEffortReportBuilder;
 use GuiBranco\GStracciniBot\Library\VersionBumpAnalyzer;
 use GuiBranco\GStracciniBot\Library\VersionBumpCommentBuilder;
@@ -111,7 +114,7 @@ class PullRequestsHandler implements IHandler
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings=null, ?PendingConfirmationTracker $pendingConfirmations=null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null)
     {
         $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
         $this->pendingConfirmations = $pendingConfirmations;
@@ -1550,27 +1553,49 @@ class PullRequestsHandler implements IHandler
         $labeler = new PullRequestSizeLabeler();
         $currentLabels = array_column(($pullRequestUpdated->labels ?? []), "name");
 
-        foreach ($labeler->staleLabels($currentLabels, $label) as $staleLabel) {
+        $this->swapLabel(
+            $metadata,
+            $label,
+            $labeler->staleLabels($currentLabels, $label),
+            $labeler->hasLabel($currentLabels, $label),
+            "size"
+        );
+    }
+
+    /**
+     * Sets one label of an exclusive family (size, review effort): adds the
+     * label when it is missing, then removes the stale labels of the family.
+     * Adding first means a refused add never leaves the family without a label.
+     *
+     * @param array    $metadata    Metadata for the GitHub API request
+     * @param string   $label       The label the pull request should have
+     * @param string[] $staleLabels The labels of the family to remove
+     * @param bool     $hasLabel    Whether the pull request already has the label
+     * @param string   $family      The family, for the errors and the logs
+     *
+     * @return void
+     */
+    private function swapLabel(array $metadata, string $label, array $staleLabels, bool $hasLabel, string $family): void
+    {
+        if ($hasLabel === false) {
+            $status = doRequestGitHub($metadata["token"], $metadata["labelsUrl"], ["labels" => [$label]], "POST")->getStatusCode();
+            if ($status < 200 || $status >= 300) {
+                throw new GitHubRequestException("Could not add the {$family} label {$label} (HTTP {$status})");
+            }
+
+            $this->trace('debug', 'PR {repo}#{pr}: added {family} label {label} (HTTP {status})', ["family" => $family, "label" => $label, "status" => $status]);
+        }
+
+        foreach ($staleLabels as $staleLabel) {
             $url = "{$metadata["labelsUrl"]}/" . rawurlencode($staleLabel);
             $status = doRequestGitHub($metadata["token"], $url, null, "DELETE")->getStatusCode();
             // 404: the label was already removed, which is what we want.
             if (($status < 200 || $status >= 300) && $status !== 404) {
-                throw new RuntimeException("Could not remove the stale size label {$staleLabel} (HTTP {$status})");
+                throw new GitHubRequestException("Could not remove the stale {$family} label {$staleLabel} (HTTP {$status})");
             }
 
-            $this->trace('debug', 'PR {repo}#{pr}: removed stale size label {label} (HTTP {status})', ["label" => $staleLabel, "status" => $status]);
+            $this->trace('debug', 'PR {repo}#{pr}: removed stale {family} label {label} (HTTP {status})', ["family" => $family, "label" => $staleLabel, "status" => $status]);
         }
-
-        if ($labeler->hasLabel($currentLabels, $label) === true) {
-            return;
-        }
-
-        $status = doRequestGitHub($metadata["token"], $metadata["labelsUrl"], ["labels" => [$label]], "POST")->getStatusCode();
-        if ($status < 200 || $status >= 300) {
-            throw new RuntimeException("Could not add the size label {$label} (HTTP {$status})");
-        }
-
-        $this->trace('debug', 'PR {repo}#{pr}: added size label {label} (HTTP {status})', ["label" => $label, "status" => $status]);
     }
 
     /**
@@ -1594,7 +1619,9 @@ class PullRequestsHandler implements IHandler
     }
 
     /**
-     * Estimates the review effort from the diff, and completes its check run.
+     * Estimates the review effort from the diff, labels the pull request with
+     * its level (review-effort/trivial to review-effort/very-heavy), keeps the
+     * review effort comment up to date, and completes its check run.
      *
      * The check is informational: it always succeeds. When the diff can't be read
      * (GitHub refuses the diff of very large pull requests), a rough estimate is
@@ -1610,7 +1637,10 @@ class PullRequestsHandler implements IHandler
     private function evaluateReviewEffort(array $metadata, object $pullRequestUpdated, int $checkRunId, string $type): void
     {
         $estimator = new ReviewEffortEstimator();
+        $comments = new ReviewEffortCommentBuilder();
         $diffResponse = $this->pullRequestDiff($metadata);
+        $checkUrl = "{$pullRequestUpdated->html_url}/checks?check_run_id={$checkRunId}";
+        $headSha = $pullRequestUpdated->head->sha;
 
         if ($diffResponse->getStatusCode() !== 200) {
             $estimate = $estimator->estimateTotals(
@@ -1618,14 +1648,142 @@ class PullRequestsHandler implements IHandler
                 (int) ($pullRequestUpdated->additions ?? 0),
                 (int) ($pullRequestUpdated->deletions ?? 0)
             );
+            $this->publishReviewEffort($metadata, $pullRequestUpdated, $estimate["level"], $comments->buildRough($estimate, $checkUrl, $headSha));
             setCheckRunSucceeded($metadata, $checkRunId, $type, (new ReviewEffortReportBuilder())->buildRough($estimate, $diffResponse->getStatusCode()));
             $this->trace('info', 'PR {repo}#{pr}: review effort {bucket} (score {score}, from the pull request totals)', ["bucket" => $estimate["bucket"], "score" => $estimate["score"], "check_run_id" => $checkRunId]);
             return;
         }
 
         $estimate = $estimator->estimateDiff((string) $diffResponse->getBody());
+        $this->publishReviewEffort($metadata, $pullRequestUpdated, $estimate["level"], $comments->build($estimate, $checkUrl, $headSha));
         setCheckRunSucceeded($metadata, $checkRunId, $type, (new ReviewEffortReportBuilder())->build($estimate));
         $this->trace('info', 'PR {repo}#{pr}: review effort {bucket} (score {score})', ["bucket" => $estimate["bucket"], "score" => $estimate["score"], "files" => count($estimate["files"]), "hunks" => $estimate["hunks"], "modules" => count($estimate["modules"]), "risky_files" => count($estimate["riskyFiles"]), "check_run_id" => $checkRunId]);
+    }
+
+    /**
+     * Labels the pull request with its review effort level and keeps its review effort comment up to date.
+     *
+     * @param array  $metadata           Metadata for the GitHub API request
+     * @param object $pullRequestUpdated The pull request as returned by the GitHub API
+     * @param string $level              The review effort level (ReviewEffortLevels constants)
+     * @param string $comment            The review effort comment
+     *
+     * @return void
+     */
+    private function publishReviewEffort(array $metadata, object $pullRequestUpdated, string $level, string $comment): void
+    {
+        $levels = new ReviewEffortLevels();
+        $currentLabels = array_column(($pullRequestUpdated->labels ?? []), "name");
+        $label = $this->reviewEffortLabelName($metadata, $currentLabels, $levels, $level);
+
+        $this->swapLabel(
+            $metadata,
+            $label,
+            $levels->staleLabels($currentLabels, $label),
+            $levels->hasLabel($currentLabels, $label),
+            "review effort"
+        );
+        $this->upsertComment($metadata, ReviewEffortCommentBuilder::MARKER, $comment);
+    }
+
+    /**
+     * The name of the review effort label to apply, in the style (with or
+     * without icon) the pull request or, failing that, the repository has it.
+     * The repository is only asked when the pull request has neither form.
+     *
+     * @param array              $metadata      Metadata for the GitHub API request
+     * @param string[]           $currentLabels The names of the labels the pull request has
+     * @param ReviewEffortLevels $levels        The review effort levels
+     * @param string             $level         The review effort level
+     *
+     * @return string
+     */
+    private function reviewEffortLabelName(array $metadata, array $currentLabels, ReviewEffortLevels $levels, string $level): string
+    {
+        $plain = $levels->labelFor($level);
+        $withIcon = $levels->labelWithIconFor($level);
+        $iconLabelUrl = sprintf("repos/%s/%s/labels/%s", $metadata["owner"], $metadata["repo"], rawurlencode($withIcon));
+
+        $useIcon = $levels->hasLabel($currentLabels, $withIcon)
+            || ($levels->hasLabel($currentLabels, $plain) === false
+                && doRequestGitHub($metadata["token"], $iconLabelUrl, null, "GET")->getStatusCode() === 200);
+        if ($useIcon === true) {
+            return $withIcon;
+        }
+
+        return $plain;
+    }
+
+    /**
+     * Keeps one bot comment per marker on the pull request: posts it when it is
+     * missing, edits it when its body changed, and leaves it alone otherwise.
+     *
+     * @param array  $metadata Metadata for the GitHub API request
+     * @param string $marker   The marker that identifies the comment
+     * @param string $body     The comment body, which includes the marker
+     *
+     * @return void
+     */
+    private function upsertComment(array $metadata, string $marker, string $body): void
+    {
+        $existing = $this->findBotComment($metadata, $marker);
+        if ($existing === null) {
+            $status = doRequestGitHub($metadata["token"], $metadata["commentsUrl"], ["body" => $body], "POST")->getStatusCode();
+            if ($status < 200 || $status >= 300) {
+                throw new GitHubRequestException("Could not post the comment {$marker} (HTTP {$status})");
+            }
+
+            $this->trace('debug', 'PR {repo}#{pr}: posted comment {marker} (HTTP {status})', ["marker" => $marker, "status" => $status]);
+            return;
+        }
+
+        if (trim($existing->body) === trim($body)) {
+            return;
+        }
+
+        // The API answers with absolute URLs, while requests take paths relative to the API root.
+        $url = "{$metadata["issuesUrl"]}/comments/{$existing->id}";
+        $status = doRequestGitHub($metadata["token"], $url, ["body" => $body], "PATCH")->getStatusCode();
+        if ($status < 200 || $status >= 300) {
+            throw new GitHubRequestException("Could not update the comment {$marker} (HTTP {$status})");
+        }
+
+        $this->trace('debug', 'PR {repo}#{pr}: updated comment {marker} (HTTP {status})', ["marker" => $marker, "comment_id" => $existing->id, "status" => $status]);
+    }
+
+    /**
+     * Returns the first comment posted by a bot whose body holds the marker,
+     * looking through up to 1,000 comments (10 pages of 100).
+     *
+     * Comments by people are skipped: the bot can't edit them, and one that
+     * quotes the marker must not stand in for the bot's own comment.
+     *
+     * @param array  $metadata Metadata for the GitHub API request ('commentsUrl', 'token')
+     * @param string $marker   The marker that identifies the comment
+     *
+     * @return object|null The comment, as GitHub returns it, or null when there is none
+     */
+    private function findBotComment(array $metadata, string $marker): ?object
+    {
+        $perPage = 100;
+        $maxPages = 10;
+        for ($page = 1; $page <= $maxPages; $page++) {
+            $response = doRequestGitHub($metadata["token"], "{$metadata["commentsUrl"]}?per_page={$perPage}&page={$page}", null, "GET");
+            $response->ensureSuccessStatus();
+            $comments = json_decode($response->getBody());
+
+            foreach ($comments as $comment) {
+                if (strtolower(($comment->user->type ?? "")) === "bot" && str_contains(($comment->body ?? ""), $marker) === true) {
+                    return $comment;
+                }
+            }
+
+            if (count($comments) < $perPage) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1923,8 +2081,9 @@ class PullRequestsHandler implements IHandler
                 }
             }
 
-            // The size is the pull request's own, set by the size check.
+            // The size and the review effort are the pull request's own, set by their checks.
             $labelsIssue = array_filter($labelsIssue, static fn ($label) => (new PullRequestSizeLabeler())->isSizeLabel($label) === false);
+            $labelsIssue = array_filter($labelsIssue, static fn ($label) => (new ReviewEffortLevels())->isEffortLabel($label) === false);
 
             $labels = array_merge($labels, $labelsIssue);
         }

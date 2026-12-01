@@ -164,7 +164,7 @@ class ReviewEffortReportBuilder
      *
      * @return string
      */
-    private function listPaths(array $paths): string
+    public function listPaths(array $paths): string
     {
         $listed = [];
         foreach (array_slice($paths, 0, self::MAX_LISTED) as $path) {
@@ -190,7 +190,7 @@ class ReviewEffortReportBuilder
      *
      * @return string
      */
-    private function codeSpan(string $path): string
+    public function codeSpan(string $path): string
     {
         $short = str_replace(["\r", "\n"], " ", mb_substr($path, 0, self::MAX_PATH_LENGTH));
         preg_match_all('/`+/', $short, $runs);

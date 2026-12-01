@@ -54,6 +54,7 @@ class ReviewEffortEstimatorTest extends TestCase
         $this->assertSame(["package-lock.json"], $estimate["ignoredFiles"]);
         $this->assertSame([], $estimate["files"]);
         $this->assertSame("⚡ Trivial (~5 min)", $estimate["bucket"]);
+        $this->assertSame("trivial", $estimate["level"]);
 
     }//end testGeneratedFilesDoNotCount()
 

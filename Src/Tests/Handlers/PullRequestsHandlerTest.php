@@ -21,8 +21,10 @@ namespace GuiBranco\GStracciniBot\Tests\Handlers;
 use GuiBranco\GStracciniBot\Handlers\PullRequestsHandler;
 use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
+use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
 use GuiBranco\GStracciniBot\Library\PendingConfirmationTracker;
+use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\VersionBumpCommentBuilder;
 use GuiBranco\GStracciniBot\Tests\Library\FakeGitHub;
 use GuiBranco\GStracciniBot\Tests\Library\InMemoryPendingConfirmationStore;
@@ -747,19 +749,8 @@ class PullRequestsHandlerTest extends TestCase
      */
     private function applySizeLabel(array $currentLabels, string $label): void
     {
-        $handler = new PullRequestsHandler(null, new PendingConfirmationTracker($this->pendingConfirmations));
-        $method = (new ReflectionClass($handler))->getMethod("applySizeLabel");
-        $method->setAccessible(true);
-
-        $metadata              = [];
-        $metadata["token"]     = "fake-token";
-        $metadata["labelsUrl"] = "repos/owner/repo/issues/1/labels";
-        $metadata["owner"]     = "owner";
-        $metadata["repo"]      = "repo";
         $labels = array_map(static fn ($name) => ["name" => $name], $currentLabels);
-        $pullRequest = json_decode(json_encode(["number" => 1, "labels" => $labels]));
-
-        $method->invoke($handler, $metadata, $pullRequest, $label);
+        $this->invokeHandler("applySizeLabel", $this->reviewEffortMetadata(), json_decode(json_encode(["number" => 1, "labels" => $labels])), $label);
     }
 
     /**
@@ -778,7 +769,7 @@ class PullRequestsHandlerTest extends TestCase
     }
 
     /**
-     * A pull request that grew loses its old size label, whose slash is encoded in the URL.
+     * A pull request that grew gets its new size label, then loses the old one (slash encoded).
      *
      * @return void
      */
@@ -787,10 +778,10 @@ class PullRequestsHandlerTest extends TestCase
         $this->applySizeLabel(["size/S"], "size/L");
 
         $this->assertCount(2, self::$requestLog);
-        $this->assertSame("DELETE", self::$requestLog[0]["method"]);
-        $this->assertSame("repos/owner/repo/issues/1/labels/size%2FS", self::$requestLog[0]["url"]);
-        $this->assertSame("POST", self::$requestLog[1]["method"]);
-        $this->assertSame(["labels" => ["size/L"]], self::$requestLog[1]["data"]);
+        $this->assertSame("POST", self::$requestLog[0]["method"]);
+        $this->assertSame(["labels" => ["size/L"]], self::$requestLog[0]["data"]);
+        $this->assertSame("DELETE", self::$requestLog[1]["method"]);
+        $this->assertSame("repos/owner/repo/issues/1/labels/size%2FS", self::$requestLog[1]["url"]);
     }
 
     /**
@@ -828,10 +819,213 @@ class PullRequestsHandlerTest extends TestCase
     {
         self::$responses["POST /labels"] = new Response(false, "{}", "", 403, "", []);
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage("Could not add the size label size/L (HTTP 403)");
+        try {
+            $this->applySizeLabel(["size/S"], "size/L");
+            $this->fail("The refused add should throw.");
+        } catch (GitHubRequestException $exception) {
+            $this->assertSame("Could not add the size label size/L (HTTP 403)", $exception->getMessage());
+        }
 
-        $this->applySizeLabel([], "size/L");
+        // The stale label stays: a refused add never leaves the pull request without a size label.
+        $this->assertCount(1, self::$requestLog);
+    }
+
+    /**
+     * Metadata for the review effort requests.
+     *
+     * @return array<string, string>
+     */
+    private function reviewEffortMetadata(): array
+    {
+        $prefix = "repos/owner/repo/issues";
+        return json_decode(sprintf('{"token":"fake-token","owner":"owner","repo":"repo","labelsUrl":"%1$s/1/labels","commentsUrl":"%1$s/1/comments","issuesUrl":"%1$s"}', $prefix), true);
+    }
+
+    /**
+     * Invokes a private PullRequestsHandler method with the given arguments.
+     *
+     * @return void
+     */
+    private function invokeHandler(string $name, mixed ...$arguments): void
+    {
+        $handler = new PullRequestsHandler(null, new PendingConfirmationTracker($this->pendingConfirmations));
+        $method = (new ReflectionClass($handler))->getMethod($name);
+        $method->setAccessible(true);
+        $method->invoke($handler, ...$arguments);
+    }
+
+    /**
+     * A comment as the GitHub API returns it, with its absolute URL and author type ("Bot" or "User").
+     *
+     * @return array<string, mixed>
+     */
+    private static function apiComment(int $commentId, string $body, string $type): array
+    {
+        $url = "https://api.github.com/repos/owner/repo/issues/comments/{$commentId}";
+        return json_decode(sprintf('{"id":%d,"url":"%s","body":%s,"user":{"type":"%s"}}', $commentId, $url, json_encode($body), $type), true);
+    }
+
+    /**
+     * Without a review effort comment, the bot posts one.
+     *
+     * @return void
+     */
+    public function testUpsertCommentPostsWhenMissing(): void
+    {
+        $body = sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER);
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, $body);
+
+        $this->assertCount(2, self::$requestLog);
+        $this->assertSame("GET", self::$requestLog[0]["method"]);
+        $this->assertSame("repos/owner/repo/issues/1/comments?per_page=100&page=1", self::$requestLog[0]["url"]);
+        $this->assertSame("POST", self::$requestLog[1]["method"]);
+        $this->assertSame("repos/owner/repo/issues/1/comments", self::$requestLog[1]["url"]);
+        $this->assertSame(["body" => $body], self::$requestLog[1]["data"]);
+    }
+
+    /**
+     * A changed estimate edits the bot's comment through the relative API path, not its absolute URL.
+     *
+     * @return void
+     */
+    public function testUpsertCommentEditsWithRelativePath(): void
+    {
+        $old = self::apiComment(7, sprintf("%s\nold", ReviewEffortCommentBuilder::MARKER), "Bot");
+        self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$old]), "", 200, "", []);
+        $body = sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER);
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, $body);
+
+        $this->assertCount(2, self::$requestLog);
+        $this->assertSame("PATCH", self::$requestLog[1]["method"]);
+        $this->assertSame("repos/owner/repo/issues/comments/7", self::$requestLog[1]["url"]);
+        $this->assertSame(["body" => $body], self::$requestLog[1]["data"]);
+    }
+
+    /**
+     * An unchanged comment is left alone.
+     *
+     * @return void
+     */
+    public function testUpsertCommentSkipsUnchangedBody(): void
+    {
+        $body = sprintf("%s\nsame", ReviewEffortCommentBuilder::MARKER);
+        $same = self::apiComment(7, "{$body}\n", "Bot");
+        self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$same]), "", 200, "", []);
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, $body);
+
+        $this->assertCount(1, self::$requestLog);
+    }
+
+    /**
+     * A person's comment that quotes the marker is not the bot's comment.
+     *
+     * @return void
+     */
+    public function testUpsertCommentIgnoresPeoplesComments(): void
+    {
+        $quoted = self::apiComment(9, sprintf("%s\nquoted", ReviewEffortCommentBuilder::MARKER), "User");
+        self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode([$quoted]), "", 200, "", []);
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER));
+
+        $this->assertCount(2, self::$requestLog);
+        $this->assertSame("POST", self::$requestLog[1]["method"]);
+    }
+
+    /**
+     * The bot's comment is found past the first page of comments.
+     *
+     * @return void
+     */
+    public function testUpsertCommentFollowsPages(): void
+    {
+        $firstPage = [];
+        for ($index = 1; $index <= 100; $index++) {
+            $firstPage[] = self::apiComment($index, "chatter", "User");
+        }
+
+        $botComment = self::apiComment(150, sprintf("%s\nold", ReviewEffortCommentBuilder::MARKER), "Bot");
+        self::$responses["GET /comments?per_page=100&page=1"] = new Response(true, json_encode($firstPage), "", 200, "", []);
+        self::$responses["GET /comments?per_page=100&page=2"] = new Response(true, json_encode([$botComment]), "", 200, "", []);
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, sprintf("%s\nnew", ReviewEffortCommentBuilder::MARKER));
+
+        $this->assertCount(3, self::$requestLog);
+        $this->assertSame("repos/owner/repo/issues/1/comments?per_page=100&page=2", self::$requestLog[1]["url"]);
+        $this->assertSame("PATCH", self::$requestLog[2]["method"]);
+        $this->assertSame("repos/owner/repo/issues/comments/150", self::$requestLog[2]["url"]);
+    }
+
+    /**
+     * A refused comment fails the check instead of reporting success.
+     *
+     * @return void
+     */
+    public function testUpsertCommentThrowsWhenRefused(): void
+    {
+        self::$responses["POST /comments"] = new Response(false, "{}", "", 403, "", []);
+
+        $this->expectException(GitHubRequestException::class);
+        $this->expectExceptionMessage("Could not post the comment");
+
+        $this->invokeHandler("upsertComment", $this->reviewEffortMetadata(), ReviewEffortCommentBuilder::MARKER, ReviewEffortCommentBuilder::MARKER);
+    }
+
+    /**
+     * Without icon labels in the repository: plain label added, stale one removed, comment posted.
+     *
+     * @return void
+     */
+    public function testPublishReviewEffortSwapsLabel(): void
+    {
+        self::$responses["GET /labels/"] = new Response(false, "{}", "", 404, "", []);
+        $labels = array_map(static fn ($name) => ["name" => $name], ["size/M", "review-effort/light", "medium effort"]);
+        $pullRequest = json_decode(json_encode(["number" => 1, "labels" => $labels]));
+
+        $this->invokeHandler("publishReviewEffort", $this->reviewEffortMetadata(), $pullRequest, "heavy", ReviewEffortCommentBuilder::MARKER);
+
+        $this->assertCount(5, self::$requestLog);
+        $this->assertSame("repos/owner/repo/labels/%F0%9F%94%8D%20review-effort%2Fheavy", self::$requestLog[0]["url"]);
+        $this->assertSame(["labels" => ["review-effort/heavy"]], self::$requestLog[1]["data"]);
+        $this->assertSame("DELETE", self::$requestLog[2]["method"]);
+        $this->assertSame("repos/owner/repo/issues/1/labels/review-effort%2Flight", self::$requestLog[2]["url"]);
+        $this->assertSame("POST", self::$requestLog[4]["method"]);
+        $this->assertSame("repos/owner/repo/issues/1/comments", self::$requestLog[4]["url"]);
+    }
+
+    /**
+     * In a repository with the icon labels, publishing adds the label with its icon.
+     *
+     * @return void
+     */
+    public function testPublishReviewEffortUsesIconStyle(): void
+    {
+        $pullRequest = json_decode(json_encode(["number" => 1, "labels" => []]));
+
+        $this->invokeHandler("publishReviewEffort", $this->reviewEffortMetadata(), $pullRequest, "heavy", ReviewEffortCommentBuilder::MARKER);
+
+        $this->assertSame("GET", self::$requestLog[0]["method"]);
+        $this->assertSame(["labels" => ["🔍 review-effort/heavy"]], self::$requestLog[1]["data"]);
+    }
+
+    /**
+     * A pull request that already has its label, in either style, needs no label request.
+     *
+     * @return void
+     */
+    public function testPublishReviewEffortKeepsCurrentLabel(): void
+    {
+        $labels = array_map(static fn ($name) => ["name" => $name], ["🔍 review-effort/heavy"]);
+        $pullRequest = json_decode(json_encode(["number" => 1, "labels" => $labels]));
+
+        $this->invokeHandler("publishReviewEffort", $this->reviewEffortMetadata(), $pullRequest, "heavy", ReviewEffortCommentBuilder::MARKER);
+
+        $this->assertCount(2, self::$requestLog);
+        $this->assertSame("GET", self::$requestLog[0]["method"]);
+        $this->assertStringContainsString("/comments?", self::$requestLog[0]["url"]);
     }
 }
 
