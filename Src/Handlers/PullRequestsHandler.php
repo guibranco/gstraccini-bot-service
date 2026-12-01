@@ -8,6 +8,7 @@ use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
 use GuiBranco\GStracciniBot\Library\BreakingChangeDetector;
 use GuiBranco\GStracciniBot\Library\BreakingChangePlanner;
 use GuiBranco\GStracciniBot\Library\DependencyFileLabelService;
+use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
@@ -1562,8 +1563,9 @@ class PullRequestsHandler implements IHandler
     }
 
     /**
-     * Sets one label of an exclusive family (size, review effort): removes the
-     * stale labels of the family, then adds the label when it is missing.
+     * Sets one label of an exclusive family (size, review effort): adds the
+     * label when it is missing, then removes the stale labels of the family.
+     * Adding first means a refused add never leaves the family without a label.
      *
      * @param array    $metadata    Metadata for the GitHub API request
      * @param string   $label       The label the pull request should have
@@ -1575,27 +1577,25 @@ class PullRequestsHandler implements IHandler
      */
     private function swapLabel(array $metadata, string $label, array $staleLabels, bool $hasLabel, string $family): void
     {
+        if ($hasLabel === false) {
+            $status = doRequestGitHub($metadata["token"], $metadata["labelsUrl"], ["labels" => [$label]], "POST")->getStatusCode();
+            if ($status < 200 || $status >= 300) {
+                throw new GitHubRequestException("Could not add the {$family} label {$label} (HTTP {$status})");
+            }
+
+            $this->trace('debug', 'PR {repo}#{pr}: added {family} label {label} (HTTP {status})', ["family" => $family, "label" => $label, "status" => $status]);
+        }
+
         foreach ($staleLabels as $staleLabel) {
             $url = "{$metadata["labelsUrl"]}/" . rawurlencode($staleLabel);
             $status = doRequestGitHub($metadata["token"], $url, null, "DELETE")->getStatusCode();
             // 404: the label was already removed, which is what we want.
             if (($status < 200 || $status >= 300) && $status !== 404) {
-                throw new RuntimeException("Could not remove the stale {$family} label {$staleLabel} (HTTP {$status})");
+                throw new GitHubRequestException("Could not remove the stale {$family} label {$staleLabel} (HTTP {$status})");
             }
 
             $this->trace('debug', 'PR {repo}#{pr}: removed stale {family} label {label} (HTTP {status})', ["family" => $family, "label" => $staleLabel, "status" => $status]);
         }
-
-        if ($hasLabel === true) {
-            return;
-        }
-
-        $status = doRequestGitHub($metadata["token"], $metadata["labelsUrl"], ["labels" => [$label]], "POST")->getStatusCode();
-        if ($status < 200 || $status >= 300) {
-            throw new RuntimeException("Could not add the {$family} label {$label} (HTTP {$status})");
-        }
-
-        $this->trace('debug', 'PR {repo}#{pr}: added {family} label {label} (HTTP {status})', ["family" => $family, "label" => $label, "status" => $status]);
     }
 
     /**
@@ -1673,8 +1673,8 @@ class PullRequestsHandler implements IHandler
     private function publishReviewEffort(array $metadata, object $pullRequestUpdated, string $level, string $comment): void
     {
         $levels = new ReviewEffortLevels();
-        $label = $levels->labelFor($level);
         $currentLabels = array_column(($pullRequestUpdated->labels ?? []), "name");
+        $label = $this->reviewEffortLabelName($metadata, $currentLabels, $levels, $level);
 
         $this->swapLabel(
             $metadata,
@@ -1684,6 +1684,31 @@ class PullRequestsHandler implements IHandler
             "review effort"
         );
         $this->upsertComment($metadata, ReviewEffortCommentBuilder::MARKER, $comment);
+    }
+
+    /**
+     * The name of the review effort label to apply, in the style (with or
+     * without icon) the pull request or, failing that, the repository has it.
+     * The repository is only asked when the pull request has neither form.
+     *
+     * @param array              $metadata      Metadata for the GitHub API request
+     * @param string[]           $currentLabels The names of the labels the pull request has
+     * @param ReviewEffortLevels $levels        The review effort levels
+     * @param string             $level         The review effort level
+     *
+     * @return string
+     */
+    private function reviewEffortLabelName(array $metadata, array $currentLabels, ReviewEffortLevels $levels, string $level): string
+    {
+        $plain = $levels->labelFor($level);
+        $withIcon = $levels->labelWithIconFor($level);
+        $iconLabelUrl = "repos/{$metadata["owner"]}/{$metadata["repo"]}/labels/" . rawurlencode($withIcon);
+
+        $useIcon = $levels->hasLabel($currentLabels, $withIcon)
+            || ($levels->hasLabel($currentLabels, $plain) === false
+                && doRequestGitHub($metadata["token"], $iconLabelUrl, null, "GET")->getStatusCode() === 200);
+
+        return $useIcon ? $withIcon : $plain;
     }
 
     /**
@@ -1698,11 +1723,11 @@ class PullRequestsHandler implements IHandler
      */
     private function upsertComment(array $metadata, string $marker, string $body): void
     {
-        $existing = $this->findComment($metadata, $marker);
+        $existing = $this->findBotComment($metadata, $marker);
         if ($existing === null) {
             $status = doRequestGitHub($metadata["token"], $metadata["commentsUrl"], ["body" => $body], "POST")->getStatusCode();
             if ($status < 200 || $status >= 300) {
-                throw new RuntimeException("Could not post the comment {$marker} (HTTP {$status})");
+                throw new GitHubRequestException("Could not post the comment {$marker} (HTTP {$status})");
             }
 
             $this->trace('debug', 'PR {repo}#{pr}: posted comment {marker} (HTTP {status})', ["marker" => $marker, "status" => $status]);
@@ -1713,12 +1738,49 @@ class PullRequestsHandler implements IHandler
             return;
         }
 
-        $status = doRequestGitHub($metadata["token"], $existing->url, ["body" => $body], "PATCH")->getStatusCode();
+        // The API answers with absolute URLs, while requests take paths relative to the API root.
+        $url = "{$metadata["issuesUrl"]}/comments/{$existing->id}";
+        $status = doRequestGitHub($metadata["token"], $url, ["body" => $body], "PATCH")->getStatusCode();
         if ($status < 200 || $status >= 300) {
-            throw new RuntimeException("Could not update the comment {$marker} (HTTP {$status})");
+            throw new GitHubRequestException("Could not update the comment {$marker} (HTTP {$status})");
         }
 
         $this->trace('debug', 'PR {repo}#{pr}: updated comment {marker} (HTTP {status})', ["marker" => $marker, "comment_id" => $existing->id, "status" => $status]);
+    }
+
+    /**
+     * Returns the first comment posted by a bot whose body holds the marker,
+     * looking through up to 1,000 comments (10 pages of 100).
+     *
+     * Comments by people are skipped: the bot can't edit them, and one that
+     * quotes the marker must not stand in for the bot's own comment.
+     *
+     * @param array  $metadata Metadata for the GitHub API request ('commentsUrl', 'token')
+     * @param string $marker   The marker that identifies the comment
+     *
+     * @return object|null The comment, as GitHub returns it, or null when there is none
+     */
+    private function findBotComment(array $metadata, string $marker): ?object
+    {
+        $perPage = 100;
+        $maxPages = 10;
+        for ($page = 1; $page <= $maxPages; $page++) {
+            $response = doRequestGitHub($metadata["token"], "{$metadata["commentsUrl"]}?per_page={$perPage}&page={$page}", null, "GET");
+            $response->ensureSuccessStatus();
+            $comments = json_decode($response->getBody());
+
+            foreach ($comments as $comment) {
+                if (strtolower(($comment->user->type ?? "")) === "bot" && str_contains(($comment->body ?? ""), $marker) === true) {
+                    return $comment;
+                }
+            }
+
+            if (count($comments) < $perPage) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /**

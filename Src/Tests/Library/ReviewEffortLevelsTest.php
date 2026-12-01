@@ -69,6 +69,9 @@ class ReviewEffortLevelsTest extends TestCase
         $this->assertSame("unknown", $this->levels->nameOf("unknown"));
         $this->assertSame(self::MODERATE_LABEL, $this->levels->labelFor("moderate"));
         $this->assertSame("review-effort/very-heavy", $this->levels->labelFor("very-heavy"));
+        $this->assertSame("🧠 review-effort/moderate", $this->levels->labelWithIconFor("moderate"));
+        $this->assertSame("🪓 review-effort/very-heavy", $this->levels->labelWithIconFor("very-heavy"));
+        $this->assertSame("review-effort/unknown", $this->levels->labelWithIconFor("unknown"));
 
     }//end testNamesAndLabels()
 
@@ -82,6 +85,8 @@ class ReviewEffortLevelsTest extends TestCase
     {
         $this->assertTrue($this->levels->isEffortLabel(self::MODERATE_LABEL));
         $this->assertTrue($this->levels->isEffortLabel("Review-Effort/Heavy"));
+        $this->assertTrue($this->levels->isEffortLabel("🔍 review-effort/heavy"));
+        $this->assertFalse($this->levels->isEffortLabel("🕓 medium effort"));
         $this->assertFalse($this->levels->isEffortLabel("medium effort"));
         $this->assertFalse($this->levels->isEffortLabel("size/M"));
 
@@ -103,6 +108,7 @@ class ReviewEffortLevelsTest extends TestCase
 
         $this->assertSame(["review-effort/light"], $this->levels->staleLabels($current, self::MODERATE_LABEL));
         $this->assertSame([], $this->levels->staleLabels(["size/M"], self::MODERATE_LABEL));
+        $this->assertSame([self::MODERATE_LABEL], $this->levels->staleLabels([self::MODERATE_LABEL], "🧠 review-effort/moderate"));
 
     }//end testStaleLabels()
 
@@ -118,6 +124,28 @@ class ReviewEffortLevelsTest extends TestCase
         $this->assertFalse($this->levels->hasLabel(["review-effort/light"], self::MODERATE_LABEL));
 
     }//end testHasLabel()
+
+
+    /**
+     * The review_effort labels of config/labels.json are the levels' labels, plain and with icon.
+     *
+     * @return void
+     */
+    public function testLabelsConfigMatchesLevels(): void
+    {
+        $config = json_decode(file_get_contents(sprintf("%s/../../config/labels.json", __DIR__)), true);
+
+        $plain    = [];
+        $withIcon = [];
+        foreach (["trivial", "light", "moderate", "heavy", "very-heavy"] as $level) {
+            $plain[]    = $this->levels->labelFor($level);
+            $withIcon[] = $this->levels->labelWithIconFor($level);
+        }
+
+        $this->assertSame($plain, array_column($config["review_effort"], "text"));
+        $this->assertSame($withIcon, array_column($config["review_effort"], "textWithIcon"));
+
+    }//end testLabelsConfigMatchesLevels()
 
 
 }//end class
