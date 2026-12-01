@@ -12,8 +12,6 @@ use RuntimeException;
  */
 class InstallationNotFoundExceptionTest extends TestCase
 {
-
-
     /**
      * The exception carries the installation and is still an InstallationTokenException.
      *

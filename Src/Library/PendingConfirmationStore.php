@@ -2,7 +2,6 @@
 
 namespace GuiBranco\GStracciniBot\Library;
 
-
 /**
  * Keeps track of the bot comments waiting for a user confirmation in the
  * `pending_confirmations` table (created by a migration in the webhooks
@@ -263,7 +262,7 @@ class PendingConfirmationStore
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function markReminded(int $sequence, bool $posted=true): void
+    public function markReminded(int $sequence, bool $posted = true): void
     {
         $table     = self::TABLE;
         $increment = 0;

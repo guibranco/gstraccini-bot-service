@@ -84,8 +84,8 @@ final class PendingConfirmation
         public readonly int $installationId,
         public readonly int $pullRequestNumber,
         public readonly int $commentId,
-        public readonly ?string $url=null,
-        public readonly int $reminderCount=0
+        public readonly ?string $url = null,
+        public readonly int $reminderCount = 0
     ) {
 
     }//end __construct()

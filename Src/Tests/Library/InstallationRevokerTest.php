@@ -12,8 +12,6 @@ use PHPUnit\Framework\TestCase;
  */
 class InstallationRevokerTest extends TestCase
 {
-
-
     /**
      * Gives the revoker a log stream to write to.
      *
@@ -101,7 +99,6 @@ class InstallationRevokerTest extends TestCase
  */
 class RecordingUninstalledInstallationRepository extends UninstalledInstallationRepository
 {
-
     /** @var string[] */
     public array $calls = [];
 

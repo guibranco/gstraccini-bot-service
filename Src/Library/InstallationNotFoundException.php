@@ -11,13 +11,11 @@ use Throwable;
  */
 class InstallationNotFoundException extends InstallationTokenException
 {
-
-
     /**
      * @param integer        $installationId The installation GitHub no longer knows.
      * @param Throwable|null $previous       The cause, if any.
      */
-    public function __construct(public readonly int $installationId, ?Throwable $previous=null)
+    public function __construct(public readonly int $installationId, ?Throwable $previous = null)
     {
         parent::__construct("Installation #{$installationId} no longer exists (GitHub answered 404 to the access token request).", 404, $previous);
 

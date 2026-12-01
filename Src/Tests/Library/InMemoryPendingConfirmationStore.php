@@ -11,7 +11,6 @@ use GuiBranco\GStracciniBot\Library\PendingConfirmationStore;
  */
 class InMemoryPendingConfirmationStore extends PendingConfirmationStore
 {
-
     /**
      * The recorded confirmations.
      *
@@ -166,7 +165,7 @@ class InMemoryPendingConfirmationStore extends PendingConfirmationStore
      *
      * @return void
      */
-    public function markReminded(int $sequence, bool $posted=true): void
+    public function markReminded(int $sequence, bool $posted = true): void
     {
         $method = 'deferReminder';
         if ($posted === true) {

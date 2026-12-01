@@ -14,7 +14,6 @@ use GuiBranco\GStracciniBot\Library\Sync\SyncRepositoryBase;
  */
 class UninstalledInstallationRepository extends SyncRepositoryBase
 {
-
     /**
      * The worker queues whose rows carry the installation they belong to. github_users has no
      * InstallationId; github_installations is kept up to date through its Status column.
@@ -42,9 +41,9 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
      * @param PendingConfirmationStore|null    $pendingConfirmations `pending_confirmations` access.
      */
     public function __construct(
-        ?InstallationsSyncRepository $installations=null,
-        ?RepositoriesSyncRepository $repositories=null,
-        ?PendingConfirmationStore $pendingConfirmations=null
+        ?InstallationsSyncRepository $installations = null,
+        ?RepositoriesSyncRepository $repositories = null,
+        ?PendingConfirmationStore $pendingConfirmations = null
     ) {
         $this->installations        = ($installations ?? new InstallationsSyncRepository());
         $this->repositories         = ($repositories ?? new RepositoriesSyncRepository());

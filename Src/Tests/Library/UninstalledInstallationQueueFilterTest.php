@@ -10,8 +10,6 @@ use PHPUnit\Framework\TestCase;
  */
 class UninstalledInstallationQueueFilterTest extends TestCase
 {
-
-
     /**
      * Queues scoped by installation leave the uninstalled ones out, keeping rows without one.
      *

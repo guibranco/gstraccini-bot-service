@@ -118,7 +118,7 @@ class RepositorySyncHandler
         $repository = $repository ?? new RepositoriesSyncRepository();
         $schedule = new IntervalSchedule(
             self::SCHEDULE_INTERVAL_SECONDS,
-            static fn(): ?int => $repository->getSecondsSinceLastRepositoryClaim()
+            static fn (): ?int => $repository->getSecondsSinceLastRepositoryClaim()
         );
 
         return new ScheduledJob(
@@ -311,7 +311,7 @@ class RepositorySyncHandler
         $result = $this->pullRequestsHandler->check($context);
         $this->accumulate("pullRequests", $result);
 
-        $openNumbers = array_map(static fn(object $pullRequest): int => (int) $pullRequest->number, $result["contexts"]);
+        $openNumbers = array_map(static fn (object $pullRequest): int => (int) $pullRequest->number, $result["contexts"]);
 
         foreach ($this->repository->getOpenPullRequests($context->owner, $context->name) as $stored) {
             $number = (int) $stored->Number;
@@ -341,7 +341,7 @@ class RepositorySyncHandler
         $result = $this->issuesHandler->check($context);
         $this->accumulate("issues", $result);
 
-        $openNumbers = array_map(static fn(object $issue): int => (int) $issue->number, $result["contexts"]);
+        $openNumbers = array_map(static fn (object $issue): int => (int) $issue->number, $result["contexts"]);
 
         foreach ($this->repository->getOpenIssues($context->owner, $context->name) as $stored) {
             $number = (int) $stored->Number;
@@ -371,7 +371,7 @@ class RepositorySyncHandler
         $result = $this->branchesHandler->check($context);
         $this->accumulate("branches", $result);
 
-        $refs = array_map(static fn(object $branch): string => (string) $branch->ref, $result["contexts"]);
+        $refs = array_map(static fn (object $branch): string => (string) $branch->ref, $result["contexts"]);
 
         foreach ($this->repository->getBranchRefs($context->owner, $context->name) as $ref) {
             if ($ref === $context->defaultBranch || in_array($ref, $refs, true)) {

@@ -33,7 +33,7 @@ class InstallationRevoker
      * @param string                                 $version    The bot version, stamped on the rows written.
      * @param UninstalledInstallationRepository|null $repository Database access; built when omitted.
      */
-    public function __construct(string $version, ?UninstalledInstallationRepository $repository=null)
+    public function __construct(string $version, ?UninstalledInstallationRepository $repository = null)
     {
         $this->repository             = ($repository ?? new UninstalledInstallationRepository());
         $this->webhooksHandlerVersion = "installation_revoker:{$version}";
