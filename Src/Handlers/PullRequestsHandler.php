@@ -114,7 +114,7 @@ class PullRequestsHandler implements IHandler
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings=null, ?PendingConfirmationTracker $pendingConfirmations=null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null)
     {
         $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
         $this->pendingConfirmations = $pendingConfirmations;
