@@ -153,6 +153,23 @@ class PendingConfirmationStore
 
 
     /**
+     * Cancels every pending confirmation of an installation (the app was uninstalled).
+     *
+     * @param integer $installationId The installation.
+     * @param string  $resolution     Why.
+     *
+     * @return integer How many rows changed.
+     *
+     * @throws DatabaseException When the database can't be written.
+     */
+    public function cancelForInstallation(int $installationId, string $resolution): int
+    {
+        return $this->close('InstallationId = ?', PendingConfirmation::STATUS_CANCELLED, $resolution, 'i', $installationId);
+
+    }//end cancelForInstallation()
+
+
+    /**
      * The pending confirmations due for a reminder: created, and last reminded, at
      * least `$intervalSeconds` ago, with fewer than `$maxReminders` reminders, least recently attempted first.
      *

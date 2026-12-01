@@ -203,7 +203,8 @@ class RepositoriesSyncRepository extends SyncRepositoryBase
 
     /**
      * Picks the active repository that has gone longest without a sync
-     * (LastSyncDate NULL first, then oldest) and claims it by stamping
+     * (LastSyncDate NULL first, then oldest), leaving out the repositories of
+     * installations marked uninstalled and claims it by stamping
      * LastSyncDate = NOW() — before any GitHub call, so a repository whose
      * sync then fails goes to the back of the queue instead of being picked
      * again next hour. The claim is conditional on the date not having moved
@@ -276,6 +277,12 @@ class RepositoriesSyncRepository extends SyncRepositoryBase
         $sql = "SELECT " . self::LATEST_REPOSITORY_COLUMNS . "
                 FROM github_repositories r " . self::LATEST_REPOSITORY_JOIN . "
                 WHERE r.LastAction != 'deleted'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM github_installations i
+                      WHERE i.InstallationId = r.InstallationId
+                        AND i.Status = '0'
+                        AND i.Sequence = (SELECT MAX(i2.Sequence) FROM github_installations i2 WHERE i2.InstallationId = r.InstallationId)
+                  )
                 ORDER BY (r.LastSyncDate IS NULL) DESC, r.LastSyncDate ASC, r.Sequence ASC
                 LIMIT 1";
 

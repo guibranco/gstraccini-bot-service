@@ -42,6 +42,11 @@ final class PendingConfirmation
     public const RESOLUTION_COMMENT_DELETED = 'comment_deleted';
 
     /**
+     * Cancelled: the GitHub App was uninstalled, so nobody can tick the boxes any more.
+     */
+    public const RESOLUTION_UNINSTALLED = 'uninstalled';
+
+    /**
      * The pull request title, when known.
      *
      * @var string|null

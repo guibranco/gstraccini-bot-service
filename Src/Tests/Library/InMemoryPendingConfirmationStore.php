@@ -126,6 +126,22 @@ class InMemoryPendingConfirmationStore extends PendingConfirmationStore
 
 
     /**
+     * Logs the call.
+     *
+     * @param integer $installationId The installation.
+     * @param string  $resolution     Why.
+     *
+     * @return integer
+     */
+    public function cancelForInstallation(int $installationId, string $resolution): int
+    {
+        $this->log('cancelForInstallation', $installationId, $resolution);
+        return 1;
+
+    }//end cancelForInstallation()
+
+
+    /**
      * Returns the confirmations set up as due.
      *
      * @param integer $intervalSeconds How long to wait before a reminder.
