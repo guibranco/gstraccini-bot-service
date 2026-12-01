@@ -3,6 +3,7 @@
 use GuiBranco\GStracciniBot\Library\ApcuTokenStore;
 use GuiBranco\GStracciniBot\Library\CryptoHelper;
 use GuiBranco\GStracciniBot\Library\DatabaseTokenStore;
+use GuiBranco\GStracciniBot\Library\InstallationNotFoundException;
 use GuiBranco\GStracciniBot\Library\InstallationToken;
 use GuiBranco\GStracciniBot\Library\InstallationTokenCache;
 use GuiBranco\GStracciniBot\Library\InstallationTokenException;
@@ -418,11 +419,18 @@ function generateInstallationAccessToken(string $installationId, ?array $permiss
  *
  * @return InstallationToken The token and the time it expires at.
  *
+ * @throws InstallationNotFoundException When GitHub answers 404: the installation no longer exists.
  * @throws InstallationTokenException When GitHub doesn't answer with an expiry.
  */
 function mintInstallationToken(string $installationId, ?\stdClass $data): InstallationToken
 {
     $response = doRequestGitHub(generateAppToken(), installationAccessTokensUrl($installationId), $data, "POST");
+
+    if ($response->getStatusCode() === 404) {
+        // The app was uninstalled: no token will ever be minted for it again. The caller
+        // (ProcessingManager) retires the installation instead of failing every hour.
+        throw new InstallationNotFoundException((int) $installationId);
+    }
 
     $token = decodeGitHubResponse($response, "token", "POST");
 

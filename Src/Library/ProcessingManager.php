@@ -21,6 +21,13 @@ class ProcessingManager
     /** @var array<int, ScheduledJob> */
     private array $scheduledJobs = [];
 
+    /**
+     * Retires the installations GitHub no longer knows, around each batch's handler.
+     *
+     * @var InstallationGuard
+     */
+    private InstallationGuard $installationGuard;
+
     /** Whether the last batch ran a scheduled job (so the daemon pings HealthChecks right after it). */
     private bool $scheduledJobRanInLastBatch = false;
 
@@ -53,6 +60,7 @@ class ProcessingManager
         $this->healthChecks = $healthChecks;
         $this->logger = $logger;
         $this->logStream = $logStream;
+        $this->installationGuard = new InstallationGuard();
 
         $this->healthChecks->setHeaders([constant("USER_AGENT"), "Content-Type: application/json; charset=utf-8"]);
 
@@ -364,7 +372,8 @@ class ProcessingManager
     private function process(callable $handler): void
     {
         $items = readTable("github_{$this->entity}");
-        $processOne = fn ($item) => $this->processItem($item, $handler);
+        $guardedHandler = $this->installationGuard->guard($handler);
+        $processOne = fn ($item) => $this->processItem($item, $guardedHandler);
         (new BatchProcessor())->processEach(($items ?? []), $processOne);
     }
 

@@ -199,11 +199,42 @@ class RepositoriesSyncRepository extends SyncRepositoryBase
         return $changed;
     }
 
+
+    /**
+     * Marks the most recent `github_installations` row of an installation as uninstalled
+     * (Status '0', the `installation` `deleted` event's write), so the hourly sync and the
+     * workers leave its repositories and items out.
+     *
+     * @param integer $installationId The installation.
+     *
+     * @return boolean True when the row changed; false when it was already '0' or was never registered.
+     */
+    public function markInstallationUninstalled(int $installationId): bool
+    {
+        $mysqli = connectToDatabase();
+        $stmt   = $mysqli->prepare(
+            "UPDATE github_installations
+            SET Status = '0'
+            WHERE Status != '0'
+                AND Sequence = (
+                    SELECT LatestSequence FROM (
+                        SELECT MAX(Sequence) AS LatestSequence FROM github_installations WHERE InstallationId = ?
+                    ) latest
+                )"
+        );
+        $stmt->bind_param('i', $installationId);
+
+        return $this->executeAndClose($stmt, $mysqli) > 0;
+
+    }//end markInstallationUninstalled()
+
+
     // ---------------------------------------------------------------- hourly queue
 
     /**
      * Picks the active repository that has gone longest without a sync
-     * (LastSyncDate NULL first, then oldest) and claims it by stamping
+     * (LastSyncDate NULL first, then oldest), leaving out the repositories of
+     * installations marked uninstalled, and claims it by stamping
      * LastSyncDate = NOW() — before any GitHub call, so a repository whose
      * sync then fails goes to the back of the queue instead of being picked
      * again next hour. The claim is conditional on the date not having moved
@@ -276,6 +307,15 @@ class RepositoriesSyncRepository extends SyncRepositoryBase
         $sql = "SELECT " . self::LATEST_REPOSITORY_COLUMNS . "
                 FROM github_repositories r " . self::LATEST_REPOSITORY_JOIN . "
                 WHERE r.LastAction != 'deleted'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM github_installations i
+                      WHERE i.InstallationId = r.InstallationId
+                        AND i.Status = '0'
+                        AND i.Sequence = (
+                            SELECT MAX(i2.Sequence) FROM github_installations i2
+                            WHERE i2.InstallationId = r.InstallationId
+                        )
+                  )
                 ORDER BY (r.LastSyncDate IS NULL) DESC, r.LastSyncDate ASC, r.Sequence ASC
                 LIMIT 1";
 

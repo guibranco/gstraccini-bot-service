@@ -1,6 +1,7 @@
 <?php
 
 use GuiBranco\GStracciniBot\Library\DatabaseException;
+use GuiBranco\GStracciniBot\Library\UninstalledInstallationRepository;
 use GuiBranco\Pancake\GUIDv4;
 
 function connectToDatabase($isRetry = false)
@@ -47,9 +48,17 @@ function readTable($tableName): ?array
 {
     global $version;
 
+    // Leave out the items of uninstalled installations (see InstallationRevoker). Read before the
+    // locking transaction below, so github_installations rows are never locked by it.
+    $installationsFilter = "";
+    $uninstalled = new UninstalledInstallationRepository();
+    if ($uninstalled->isInstallationScopedQueue($tableName) === true) {
+        $installationsFilter = $uninstalled->buildQueueFilter($tableName, $uninstalled->findUninstalledIds());
+    }
+
     $mysqli = connectToDatabase();
 
-    $defaultWhere = "(ProcessingState IN ('NEW', 'RE_REQUESTED', 'UPDATED', 'IDLE') OR (ProcessingState = 'PROCESSING' AND ProcessingDate <= NOW() - INTERVAL 1 HOUR)) ORDER BY UpdatedAt ASC LIMIT 10";
+    $defaultWhere = "(ProcessingState IN ('NEW', 'RE_REQUESTED', 'UPDATED', 'IDLE') OR (ProcessingState = 'PROCESSING' AND ProcessingDate <= NOW() - INTERVAL 1 HOUR)){$installationsFilter} ORDER BY UpdatedAt ASC LIMIT 10";
 
     $mysqli->begin_transaction();
 
