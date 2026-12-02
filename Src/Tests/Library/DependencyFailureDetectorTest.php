@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 class DependencyFailureDetectorTest extends TestCase
 {
     /** The folder of the real job logs used as fixtures. */
-    private const FIXTURES = __DIR__ . "/Fixtures/WorkflowLogs/";
+    private const FIXTURES = __DIR__."/Fixtures/WorkflowLogs/";
 
     /** What both real ERESOLVE logs (typescript 6 → 7 Dependabot bumps) come down to. */
     private const TYPESCRIPT_SUMMARY = "`typescript@7.0.2` is installed, but `typescript-eslint@8.74.0` requires `typescript@>=4.8.4 <6.1.0` (peer dependency).";
@@ -63,7 +63,7 @@ class DependencyFailureDetectorTest extends TestCase
     #[DataProvider('realEresolveLogs')]
     public function testExplainsRealPeerDependencyConflict(string $fixture): void
     {
-        $failure = $this->detector->detect(file_get_contents(self::FIXTURES . $fixture));
+        $failure = $this->detector->detect(file_get_contents(self::FIXTURES.$fixture));
 
         $this->assertNotNull($failure);
         $this->assertSame("npm", $failure->ecosystem);
@@ -157,7 +157,7 @@ class DependencyFailureDetectorTest extends TestCase
     public static function packageManagerLogs(): array
     {
         return [
-            "pnpm frozen lockfile" => [
+            "pnpm frozen lockfile"       => [
                 " ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with package.json",
                 "pnpm",
                 "ERR_PNPM_OUTDATED_LOCKFILE",
@@ -167,27 +167,27 @@ class DependencyFailureDetectorTest extends TestCase
                 "Yarn",
                 "YN0028",
             ],
-            "NuGet downgrade" => [
+            "NuGet downgrade"            => [
                 "/src/App/App.csproj : error NU1605: Warning As Error: Detected package downgrade: Newtonsoft.Json from 13.0.3 to 12.0.1. [/src/App/App.csproj]",
                 "NuGet",
                 "NU1605",
             ],
-            "Composer" => [
+            "Composer"                   => [
                 "Your requirements could not be resolved to an installable set of packages.\n\n  Problem 1\n    - Root composer.json requires guibranco/pancake ^9.0, found guibranco/pancake[1.0.0] but it does not match the constraint.",
                 "Composer",
                 "UNRESOLVABLE",
             ],
-            "pip" => [
+            "pip"                        => [
                 "ERROR: No matching distribution found for requests==99.0.0",
                 "pip",
                 "NO_MATCHING_DISTRIBUTION",
             ],
-            "Vite import" => [
+            "Vite import"                => [
                 "[vite]: Rollup failed to resolve import \"react-router-dom\" from \"src/main.tsx\".",
                 "Vite",
                 "UNRESOLVED_IMPORT",
             ],
-            "TypeScript package" => [
+            "TypeScript package"         => [
                 "src/main.ts(1,20): error TS2307: Cannot find module 'zod' or its corresponding type declarations.",
                 "TypeScript",
                 "TS2307",
@@ -257,7 +257,7 @@ class DependencyFailureDetectorTest extends TestCase
      */
     public function testLimitsTheExcerpt(): void
     {
-        $log = "npm error code ERESOLVE\n" . str_repeat("npm error   line\n", 60);
+        $log = "npm error code ERESOLVE\n".str_repeat("npm error   line\n", 60);
 
         $failure = $this->detector->detect($log);
 

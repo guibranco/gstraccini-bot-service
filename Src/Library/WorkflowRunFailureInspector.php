@@ -27,9 +27,9 @@ class WorkflowRunFailureInspector
      *
      * @param DependencyFailureDetector|null $detector Reads the logs.
      */
-    public function __construct(?DependencyFailureDetector $detector = null)
+    public function __construct(?DependencyFailureDetector $detector=null)
     {
-        $this->detector = $detector ?? new DependencyFailureDetector();
+        $this->detector = ($detector ?? new DependencyFailureDetector());
 
     }//end __construct()
 

@@ -1,6 +1,6 @@
 <?php
 
-chdir(__DIR__ . '/../');
+chdir(__DIR__.'/../');
 require_once "config/config.php";
 
 use GuiBranco\GStracciniBot\Handlers\WorkflowRunsHandler;

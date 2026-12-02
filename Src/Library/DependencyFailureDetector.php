@@ -24,7 +24,13 @@ class DependencyFailureDetector
     private const VALUE_LIMIT = 300;
 
     /** npm error codes that mean a dependency problem (ELIFECYCLE, a failing script, isn't one). */
-    private const NPM_CODES = ["ERESOLVE", "ETARGET", "ENOVERSIONS", "E404", "EUSAGE"];
+    private const NPM_CODES = [
+        "ERESOLVE",
+        "ETARGET",
+        "ENOVERSIONS",
+        "E404",
+        "EUSAGE",
+    ];
 
     /** pnpm error codes that mean a dependency problem, with their explanation. */
     private const PNPM_CODES = [
@@ -36,7 +42,15 @@ class DependencyFailureDetector
     ];
 
     /** NuGet restore codes that mean a dependency problem. */
-    private const NUGET_CODES = ["NU1101", "NU1102", "NU1103", "NU1107", "NU1202", "NU1605", "NU1608"];
+    private const NUGET_CODES = [
+        "NU1101",
+        "NU1102",
+        "NU1103",
+        "NU1107",
+        "NU1202",
+        "NU1605",
+        "NU1608",
+    ];
 
 
     /**
@@ -50,13 +64,7 @@ class DependencyFailureDetector
     {
         $lines = $this->clean($log);
 
-        return $this->detectNpm($lines)
-            ?? $this->detectPnpm($lines)
-            ?? $this->detectYarn($lines)
-            ?? $this->detectNuGet($lines)
-            ?? $this->detectComposer($lines)
-            ?? $this->detectPip($lines)
-            ?? $this->detectModuleResolution($lines);
+        return ($this->detectNpm($lines) ?? $this->detectPnpm($lines) ?? $this->detectYarn($lines) ?? $this->detectNuGet($lines) ?? $this->detectComposer($lines) ?? $this->detectPip($lines) ?? $this->detectModuleResolution($lines));
 
     }//end detect()
 
@@ -139,7 +147,11 @@ class DependencyFailureDetector
         }
 
         if (preg_match('/^Could not resolve dependency:\n(?:(peer|dev|optional|peerOptional) )?(\S+?)@"([^"]*)" from (\S+)/m', $text, $match) === 1) {
-            $type      = ($match[1] === "peer" || $match[1] === "peerOptional") ? "peer dependency" : "dependency";
+            $type = "dependency";
+            if ($match[1] === "peer" || $match[1] === "peerOptional") {
+                $type = "peer dependency";
+            }
+
             $requested = $this->code("{$match[2]}@{$match[3]}");
             $requester = $this->code($match[4]);
             if ($found !== null) {
@@ -368,7 +380,7 @@ class DependencyFailureDetector
 
             if (str_contains($line, "ResolutionImpossible") === true) {
                 $summary = "pip found conflicting requirements and could not resolve them.";
-                return new DependencyFailure("pip", "RESOLUTION_IMPOSSIBLE", DependencyFailure::KIND_INSTALL, $summary, $this->context($lines, max(0, $index - self::CONTEXT_LINES)));
+                return new DependencyFailure("pip", "RESOLUTION_IMPOSSIBLE", DependencyFailure::KIND_INSTALL, $summary, $this->context($lines, max(0, ($index - self::CONTEXT_LINES))));
             }
         }
 
@@ -391,11 +403,26 @@ class DependencyFailureDetector
     private function detectModuleResolution(array $lines): ?DependencyFailure
     {
         $patterns = [
-            'TS2307'                => ['TypeScript', '/error TS2307: Cannot find module \'([^\']+)\'/'],
-            'UNRESOLVED_IMPORT'     => ['Vite', '/(?:Failed|failed) to resolve import "([^"]+)"/'],
-            'MODULE_NOT_FOUND'      => ['webpack', '/Module not found: Error: Can\'t resolve \'([^\']+)\'/'],
-            'ERR_MODULE_NOT_FOUND'  => ['Node.js', '/ERR_MODULE_NOT_FOUND\]?:? Cannot find package \'([^\']+)\'/'],
-            'CANNOT_FIND_MODULE'    => ['Node.js', '/Cannot find module \'([^\']+)\'/'],
+            'TS2307'               => [
+                'TypeScript',
+                '/error TS2307: Cannot find module \'([^\']+)\'/',
+            ],
+            'UNRESOLVED_IMPORT'    => [
+                'Vite',
+                '/(?:Failed|failed) to resolve import "([^"]+)"/',
+            ],
+            'MODULE_NOT_FOUND'     => [
+                'webpack',
+                '/Module not found: Error: Can\'t resolve \'([^\']+)\'/',
+            ],
+            'ERR_MODULE_NOT_FOUND' => [
+                'Node.js',
+                '/ERR_MODULE_NOT_FOUND\]?:? Cannot find package \'([^\']+)\'/',
+            ],
+            'CANNOT_FIND_MODULE'   => [
+                'Node.js',
+                '/Cannot find module \'([^\']+)\'/',
+            ],
         ];
 
         foreach ($lines as $index => $line) {
@@ -442,8 +469,8 @@ class DependencyFailureDetector
      */
     private function firstLineAfter(array $lines, int $index, string $pattern): ?string
     {
-        $last = min(count($lines) - 1, $index + self::CONTEXT_LINES);
-        for ($i = $index + 1; $i <= $last; $i++) {
+        $last = min((count($lines) - 1), ($index + self::CONTEXT_LINES));
+        for ($i = ($index + 1); $i <= $last; $i++) {
             if (preg_match($pattern, $lines[$i], $match) === 1) {
                 return $match[1];
             }
@@ -465,7 +492,7 @@ class DependencyFailureDetector
     private function context(array $lines, int $index): array
     {
         $excerpt = [];
-        foreach (array_slice($lines, $index, self::CONTEXT_LINES + 1) as $line) {
+        foreach (array_slice($lines, $index, (self::CONTEXT_LINES + 1)) as $line) {
             if (str_starts_with($line, "##[") === true) {
                 break;
             }
@@ -532,7 +559,7 @@ class DependencyFailureDetector
     {
         $value = str_replace("`", "'", trim($value));
         if (mb_strlen($value) > self::VALUE_LIMIT) {
-            $value = mb_substr($value, 0, self::VALUE_LIMIT) . "…";
+            $value = mb_substr($value, 0, self::VALUE_LIMIT)."…";
         }
 
         return "`{$value}`";

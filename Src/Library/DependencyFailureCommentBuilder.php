@@ -22,7 +22,7 @@ class DependencyFailureCommentBuilder
      */
     public function marker(int $workflowId): string
     {
-        return self::MARKER_PREFIX . $workflowId . " -->";
+        return self::MARKER_PREFIX.$workflowId." -->";
 
     }//end marker()
 
@@ -43,7 +43,7 @@ class DependencyFailureCommentBuilder
         $shortSha = substr($headSha, 0, 7);
         $workflow = $this->inline($workflowName);
 
-        $body  = $this->marker($workflowId) . "\n";
+        $body  = $this->marker($workflowId)."\n";
         $body .= "### 📦 Dependency problem\n\n";
         $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha} because of a dependency:\n\n";
 
@@ -129,7 +129,7 @@ class DependencyFailureCommentBuilder
             $longest = max(array_map('strlen', $matches[0]));
         }
 
-        return str_repeat("`", max(3, $longest + 1));
+        return str_repeat("`", max(3, ($longest + 1)));
 
     }//end fence()
 

@@ -7,6 +7,8 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 class WorkflowJobDependencyFailure
 {
+
+
     /**
      * Creates the finding.
      *
@@ -21,6 +23,7 @@ class WorkflowJobDependencyFailure
         public readonly ?string $stepName,
         public readonly DependencyFailure $failure
     ) {
+
     }//end __construct()
 
 

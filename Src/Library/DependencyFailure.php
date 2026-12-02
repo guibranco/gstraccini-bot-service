@@ -32,6 +32,7 @@ class DependencyFailure
         public readonly string $summary,
         public readonly array $excerpt
     ) {
+
     }//end __construct()
 
 

@@ -62,35 +62,54 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    private function failedRun(string $conclusion = "failure", ?string $log = null): void
+    private function failedRun(string $conclusion="failure", ?string $log=null): void
     {
-        $log ??= file_get_contents(__DIR__ . "/Fixtures/WorkflowLogs/npm-eresolve-pull-request-ui-1035.log");
+        $log ??= file_get_contents(__DIR__."/Fixtures/WorkflowLogs/npm-eresolve-pull-request-ui-1035.log");
 
         $job = [
-            "id" => self::JOB_ID,
-            "name" => "Build and Test",
+            "id"         => self::JOB_ID,
+            "name"       => "Build and Test",
             "conclusion" => "failure",
-            "html_url" => "https://github.com/owner/repo/actions/runs/" . self::RUN_ID . "/job/" . self::JOB_ID,
-            "steps" => [
-                ["name" => "Checkout repository", "conclusion" => "success"],
-                ["name" => "Install dependencies", "conclusion" => "failure"],
-                ["name" => "Build", "conclusion" => "skipped"],
+            "html_url"   => "https://github.com/owner/repo/actions/runs/".self::RUN_ID."/job/".self::JOB_ID,
+            "steps"      => [
+                [
+                    "name"       => "Checkout repository",
+                    "conclusion" => "success",
+                ],
+                [
+                    "name"       => "Install dependencies",
+                    "conclusion" => "failure",
+                ],
+                [
+                    "name"       => "Build",
+                    "conclusion" => "skipped",
+                ],
             ],
         ];
-        $passed = ["id" => 1, "name" => "Lint", "conclusion" => "success", "steps" => []];
+        $passed = [
+            "id"         => 1,
+            "name"       => "Lint",
+            "conclusion" => "success",
+            "steps"      => [],
+        ];
 
-        $this->github->answer("actions/runs/" . self::RUN_ID . "/attempts/1/jobs", json_encode(["jobs" => [$passed, $job]]));
-        $this->github->answer("actions/jobs/" . self::JOB_ID . "/logs", $log);
-        $this->github->answer("actions/runs/" . self::RUN_ID, json_encode([
-            "id" => self::RUN_ID,
-            "name" => "Build and Test on Pull Request",
-            "workflow_id" => self::WORKFLOW_ID,
-            "conclusion" => $conclusion,
-            "run_attempt" => 1,
-            "head_sha" => self::HEAD_SHA,
-            "html_url" => "https://github.com/owner/repo/actions/runs/" . self::RUN_ID,
-            "repository" => ["id" => 7],
-            "pull_requests" => [["number" => 1, "base" => ["repo" => ["id" => 7]]]],
+        $this->github->answer("actions/runs/".self::RUN_ID."/attempts/1/jobs", json_encode(["jobs" => [$passed, $job]]));
+        $this->github->answer("actions/jobs/".self::JOB_ID."/logs", $log);
+        $this->github->answer("actions/runs/".self::RUN_ID, json_encode([
+            "id"            => self::RUN_ID,
+            "name"          => "Build and Test on Pull Request",
+            "workflow_id"   => self::WORKFLOW_ID,
+            "conclusion"    => $conclusion,
+            "run_attempt"   => 1,
+            "head_sha"      => self::HEAD_SHA,
+            "html_url"      => "https://github.com/owner/repo/actions/runs/".self::RUN_ID,
+            "repository"    => ["id" => 7],
+            "pull_requests" => [
+                [
+                    "number" => 1,
+                    "base"   => ["repo" => ["id" => 7]],
+                ],
+            ],
         ]));
 
     }//end failedRun()
@@ -104,9 +123,9 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    private function pullRequest(string $headSha = self::HEAD_SHA, string $state = "open"): void
+    private function pullRequest(string $headSha=self::HEAD_SHA, string $state="open"): void
     {
-        $this->github->answer(self::REPO . "/pulls/1", json_encode(["number" => 1, "state" => $state, "head" => ["sha" => $headSha]]));
+        $this->github->answer(self::REPO."/pulls/1", json_encode(["number" => 1, "state" => $state, "head" => ["sha" => $headSha]]));
 
     }//end pullRequest()
 
@@ -151,7 +170,7 @@ class DependencyFailureReporterTest extends TestCase
 
         $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
 
-        $this->assertSame([404, 410], $this->github->expectedStatusCodes(self::REPO . "/actions/jobs/" . self::JOB_ID . "/logs"));
+        $this->assertSame([404, 410], $this->github->expectedStatusCodes(self::REPO."/actions/jobs/".self::JOB_ID."/logs"));
 
     }//end testAMissingLogIsExpected()
 
@@ -217,7 +236,7 @@ class DependencyFailureReporterTest extends TestCase
      */
     public function testReportsWhenTheWorkflowDidNotRunOnTheNewHead(): void
     {
-        $this->github->answer("workflows/" . self::WORKFLOW_ID . "/runs?head_sha=" . self::MERGE_SHA, json_encode(["total_count" => 0]));
+        $this->github->answer("workflows/".self::WORKFLOW_ID."/runs?head_sha=".self::MERGE_SHA, json_encode(["total_count" => 0]));
         $this->failedRun();
         $this->pullRequest(self::MERGE_SHA);
 
@@ -235,7 +254,7 @@ class DependencyFailureReporterTest extends TestCase
      */
     public function testSkipsWhenTheWorkflowRanOnTheNewHead(): void
     {
-        $this->github->answer("workflows/" . self::WORKFLOW_ID . "/runs?head_sha=" . self::MERGE_SHA, json_encode(["total_count" => 1]));
+        $this->github->answer("workflows/".self::WORKFLOW_ID."/runs?head_sha=".self::MERGE_SHA, json_encode(["total_count" => 1]));
         $this->failedRun();
         $this->pullRequest(self::MERGE_SHA);
 
@@ -263,7 +282,7 @@ class DependencyFailureReporterTest extends TestCase
         $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
 
         $this->assertSame([1 => BotCommentUpserter::UPDATED], $result["pullRequests"]);
-        $this->assertContains("PATCH " . FakeGitHub::TOKEN . " " . self::REPO . "/issues/comments/555", $this->github->requests());
+        $this->assertContains("PATCH ".FakeGitHub::TOKEN." ".self::REPO."/issues/comments/555", $this->github->requests());
         $this->assertSame([], $this->github->posted());
 
     }//end testUpdatesItsEarlierComment()
@@ -276,7 +295,7 @@ class DependencyFailureReporterTest extends TestCase
      */
     public function testARunThatIsGoneIsSkipped(): void
     {
-        $this->github->fail("actions/runs/" . self::RUN_ID, 404);
+        $this->github->fail("actions/runs/".self::RUN_ID, 404);
 
         $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
 

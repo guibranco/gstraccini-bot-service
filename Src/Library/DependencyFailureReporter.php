@@ -13,6 +13,7 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 class DependencyFailureReporter
 {
+
     /**
      * Finds the failed jobs and reads their logs.
      *
@@ -43,13 +44,13 @@ class DependencyFailureReporter
      * @param BotCommentUpserter|null              $upserter  Posts or updates the comment.
      */
     public function __construct(
-        ?WorkflowRunFailureInspector $inspector = null,
-        ?DependencyFailureCommentBuilder $builder = null,
-        ?BotCommentUpserter $upserter = null
+        ?WorkflowRunFailureInspector $inspector=null,
+        ?DependencyFailureCommentBuilder $builder=null,
+        ?BotCommentUpserter $upserter=null
     ) {
-        $this->inspector = $inspector ?? new WorkflowRunFailureInspector();
-        $this->builder   = $builder ?? new DependencyFailureCommentBuilder();
-        $this->upserter  = $upserter ?? new BotCommentUpserter();
+        $this->inspector = ($inspector ?? new WorkflowRunFailureInspector());
+        $this->builder   = ($builder ?? new DependencyFailureCommentBuilder());
+        $this->upserter  = ($upserter ?? new BotCommentUpserter());
 
     }//end __construct()
 
@@ -71,7 +72,11 @@ class DependencyFailureReporter
      */
     public function report(string $token, string $repoPrefix, int $runId, ?int $pullRequestNumber): array
     {
-        $result = ["findings" => 0, "pullRequests" => [], "reason" => null];
+        $result = [
+            "findings"     => 0,
+            "pullRequests" => [],
+            "reason"       => null,
+        ];
 
         $response = doRequestGitHubExpecting($token, "{$repoPrefix}/actions/runs/{$runId}", "GET", [404]);
         if ($response->getStatusCode() === 404) {
