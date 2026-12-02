@@ -48,6 +48,13 @@ class InMemoryOwnerTokenResolver extends OwnerTokenResolver
     public array $errors = [];
 
     /**
+     * The errors recorded without disabling the token, keyed by user id.
+     *
+     * @var string[]
+     */
+    public array $warnings = [];
+
+    /**
      * Whether findCandidate() fails as the database would.
      *
      * @var boolean
@@ -105,6 +112,22 @@ class InMemoryOwnerTokenResolver extends OwnerTokenResolver
     }//end recordError()
 
 
+    /**
+     * Keeps the warning instead of writing it to the database.
+     *
+     * @param int    $userId         The user whose integration failed.
+     * @param string $encryptedToken The stored value that failed.
+     * @param string $error          The error returned for it.
+     *
+     * @return void
+     */
+    protected function recordWarning(int $userId, string $encryptedToken, string $error): void
+    {
+        $this->warnings[$userId] = "{$error} ({$encryptedToken})";
+
+    }//end recordWarning()
+
+
 }//end class
 
 
@@ -139,6 +162,7 @@ class OwnerTokenResolverTest extends TestCase
     protected function setUp(): void
     {
         $this->crypto = new CryptoHelper(base64_encode(str_repeat("k", 32)));
+        OwnerTokenResolver::forgetIssuedTokens();
 
     }//end setUp()
 
@@ -265,6 +289,90 @@ class OwnerTokenResolverTest extends TestCase
         $this->assertNull($resolver->resolve(123, "octo-org"));
 
     }//end testReturnsNullWithoutAnySource()
+
+
+    /**
+     * GitHub rejecting a stored token (HTTP 401) marks its integration as an error.
+     *
+     * @return void
+     */
+    public function testRecordsRejectedStoredToken(): void
+    {
+        $resolver = $this->createResolver(self::FALLBACK_TOKEN);
+        $resolver->candidate = $this->createCandidate($this->crypto);
+        $resolver->resolve(123, "octo-org");
+
+        $recorded = $resolver->recordGitHubError("stored-token", 401, "Bad credentials");
+
+        $this->assertTrue($recorded);
+        $this->assertStringContainsString("Bad credentials", $resolver->errors[InMemoryOwnerTokenResolver::USER_ID]);
+        $this->assertStringContainsString($resolver->candidate->encryptedToken, $resolver->errors[InMemoryOwnerTokenResolver::USER_ID]);
+        $this->assertSame([], $resolver->warnings);
+
+        // The rejected token is forgotten: a second error isn't recorded again.
+        $this->assertFalse($resolver->recordGitHubError("stored-token", 401, "Bad credentials"));
+
+    }//end testRecordsRejectedStoredToken()
+
+
+    /**
+     * A permission refusal (HTTP 403) is recorded without disabling the token.
+     *
+     * @return void
+     */
+    public function testRecordsForbiddenWithoutDisabling(): void
+    {
+        $resolver = $this->createResolver(self::FALLBACK_TOKEN);
+        $resolver->candidate = $this->createCandidate($this->crypto);
+        $resolver->resolve(123, "octo-org");
+
+        $recorded = $resolver->recordGitHubError("stored-token", 403, "Resource not accessible by personal access token");
+
+        $this->assertTrue($recorded);
+        $this->assertStringContainsString("Resource not accessible", $resolver->warnings[InMemoryOwnerTokenResolver::USER_ID]);
+        $this->assertSame([], $resolver->errors);
+
+    }//end testRecordsForbiddenWithoutDisabling()
+
+
+    /**
+     * Rate limits, other statuses and tokens not read from the database are not recorded.
+     *
+     * @return void
+     */
+    public function testIgnoresUnrelatedErrors(): void
+    {
+        $resolver = $this->createResolver(self::FALLBACK_TOKEN);
+        $resolver->candidate = $this->createCandidate($this->crypto);
+        $resolver->resolve(123, "octo-org");
+
+        $this->assertFalse($resolver->recordGitHubError("stored-token", 403, "API rate limit exceeded for user ID 1."));
+        $this->assertFalse($resolver->recordGitHubError("stored-token", 422, "Validation Failed"));
+        $this->assertFalse($resolver->recordGitHubError(self::FALLBACK_TOKEN, 401, "Bad credentials"));
+        $this->assertFalse($resolver->recordGitHubError("installation-token", 401, "Bad credentials"));
+        $this->assertSame([], $resolver->errors);
+        $this->assertSame([], $resolver->warnings);
+
+    }//end testIgnoresUnrelatedErrors()
+
+
+    /**
+     * The recorded error is cut to the size of the LastError column.
+     *
+     * @return void
+     */
+    public function testTruncatesLongErrors(): void
+    {
+        $resolver = $this->createResolver(self::FALLBACK_TOKEN);
+        $resolver->candidate = $this->createCandidate($this->crypto);
+        $resolver->resolve(123, "octo-org");
+
+        $resolver->recordGitHubError("stored-token", 403, str_repeat("e", 900));
+
+        $recorded = $resolver->warnings[InMemoryOwnerTokenResolver::USER_ID];
+        $this->assertStringStartsWith(str_repeat("e", OwnerTokenResolver::LAST_ERROR_LENGTH) . " (", $recorded);
+
+    }//end testTruncatesLongErrors()
 
 
 }//end class
