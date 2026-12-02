@@ -18,7 +18,6 @@ use stdClass;
  */
 class IntegrationKeyResolver
 {
-
     /**
      * The size of `user_integrations.LastError`.
      */
