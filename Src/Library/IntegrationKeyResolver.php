@@ -51,6 +51,14 @@ class IntegrationKeyResolver
      */
     private bool $cryptoLoaded;
 
+    /**
+     * The stored (encrypted) value of the last key find() returned, so an
+     * error is recorded only on that value.
+     *
+     * @var string
+     */
+    protected string $lastEncryptedKey = "";
+
 
     /**
      * Sets up the resolver.
@@ -122,7 +130,8 @@ class IntegrationKeyResolver
         }
 
         $this->recordUsage((int) $candidate->userId);
-        return new IntegrationKey($key, (string) $candidate->login, (int) $candidate->userId, (string) $candidate->encryptedToken);
+        $this->lastEncryptedKey = (string) $candidate->encryptedToken;
+        return new IntegrationKey($key, (string) $candidate->login, (int) $candidate->userId);
 
     }//end fromDatabase()
 
@@ -261,13 +270,14 @@ class IntegrationKeyResolver
      *
      * A database failure is logged and ignored: the request already failed.
      *
-     * @param IntegrationKey $key     The key the request was made with.
-     * @param string         $error   The provider's error.
-     * @param bool           $disable Whether the key is invalid and must no longer be used.
+     * @param IntegrationKey $key          The key the request was made with.
+     * @param string         $encryptedKey The stored (encrypted) value of the key.
+     * @param string         $error        The provider's error.
+     * @param bool           $disable      Whether the key is invalid and must no longer be used.
      *
      * @return void
      */
-    public function recordRequestFailure(IntegrationKey $key, string $error, bool $disable): void
+    public function recordRequestFailure(IntegrationKey $key, string $encryptedKey, string $error, bool $disable): void
     {
         global $logStream;
 
@@ -282,11 +292,11 @@ class IntegrationKeyResolver
 
         try {
             if ($disable === true) {
-                $this->recordError($key->userId, $key->encryptedKey, $error);
+                $this->recordError($key->userId, $encryptedKey, $error);
                 return;
             }
 
-            $this->recordWarning($key->userId, $key->encryptedKey, $error);
+            $this->recordWarning($key->userId, $encryptedKey, $error);
         } catch (Exception $exception) {
             $context["error"] = $exception->getMessage();
             $logStream?->error("Unable to record the error of the {provider} integration of {login}: {error}", $context, $this->logCategory);

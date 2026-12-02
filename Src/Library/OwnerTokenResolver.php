@@ -33,6 +33,13 @@ class OwnerTokenResolver extends IntegrationKeyResolver
     private static array $issued = [];
 
     /**
+     * The stored (encrypted) values of the tokens in $issued, by the same keys.
+     *
+     * @var array<string, string>
+     */
+    private static array $issuedEncrypted = [];
+
+    /**
      * The service-wide token; the global `$gitHubUserToken` when null.
      *
      * @var string|null
@@ -78,7 +85,9 @@ class OwnerTokenResolver extends IntegrationKeyResolver
         // A database failure must not stop the pull request: find() returns null and the fallback is tried instead.
         $stored = $this->find($installationId, $repositoryOwner);
         if ($stored !== null) {
-            self::$issued[hash("sha256", $stored->key)] = $stored;
+            $hash = hash("sha256", $stored->key);
+            self::$issued[$hash] = $stored;
+            self::$issuedEncrypted[$hash] = $this->lastEncryptedKey;
             return new OwnerCredentials($stored->key, $stored->login, OwnerCredentials::SOURCE_DATABASE);
         }
 
@@ -118,13 +127,14 @@ class OwnerTokenResolver extends IntegrationKeyResolver
             return false;
         }
 
+        $encryptedKey = self::$issuedEncrypted[$hash];
         $disable = ($statusCode === 401);
         if ($disable === true) {
             // A rejected token is not handed out again: the next resolve() reads the database.
-            unset(self::$issued[$hash]);
+            unset(self::$issued[$hash], self::$issuedEncrypted[$hash]);
         }
 
-        $this->recordRequestFailure($stored, $error, $disable);
+        $this->recordRequestFailure($stored, $encryptedKey, $error, $disable);
         return true;
 
     }//end recordGitHubError()
@@ -138,6 +148,7 @@ class OwnerTokenResolver extends IntegrationKeyResolver
     public function forgetIssuedTokens(): void
     {
         self::$issued = [];
+        self::$issuedEncrypted = [];
 
     }//end forgetIssuedTokens()
 
