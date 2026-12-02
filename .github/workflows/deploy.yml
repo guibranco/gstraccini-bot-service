@@ -81,20 +81,30 @@ jobs:
           echo "\$gitHubWebhookSignature = \"${{ secrets.WEBHOOK_SIGNATURE }}\";" >> gitHubApp.secrets.php
 
       - name: 🔑 Generate HealthChecksIo Configuration
+        env:
+          HEALTHCHECKSIO_BRANCHES: ${{ secrets.HEALTHCHECKSIO_BRANCHES }}
+          HEALTHCHECKSIO_ISSUES: ${{ secrets.HEALTHCHECKSIO_ISSUES }}
+          HEALTHCHECKSIO_COMMENTS: ${{ secrets.HEALTHCHECKSIO_COMMENTS }}
+          HEALTHCHECKSIO_INSTALLATIONS: ${{ secrets.HEALTHCHECKSIO_INSTALLATIONS }}
+          HEALTHCHECKSIO_PUSHES: ${{ secrets.HEALTHCHECKSIO_PUSHES }}
+          HEALTHCHECKSIO_PULL_REQUESTS: ${{ secrets.HEALTHCHECKSIO_PULL_REQUESTS }}
+          HEALTHCHECKSIO_REPOSITORIES: ${{ secrets.HEALTHCHECKSIO_REPOSITORIES }}
+          HEALTHCHECKSIO_USERS: ${{ secrets.HEALTHCHECKSIO_USERS }}
+          HEALTHCHECKSIO_WORKFLOW_RUNS: ${{ secrets.HEALTHCHECKSIO_WORKFLOW_RUNS }}
         run: |
           cd Src
           mkdir -p secrets
           cd secrets
           echo "<?php" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoBranches      = \"${{ secrets.HEALTHCHECKSIO_BRANCHES }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoIssues        = \"${{ secrets.HEALTHCHECKSIO_ISSUES }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoComments      = \"${{ secrets.HEALTHCHECKSIO_COMMENTS }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoInstallations = \"${{ secrets.HEALTHCHECKSIO_INSTALLATIONS }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoPushes        = \"${{ secrets.HEALTHCHECKSIO_PUSHES }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoPullRequests  = \"${{ secrets.HEALTHCHECKSIO_PULL_REQUESTS }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoRepositories  = \"${{ secrets.HEALTHCHECKSIO_REPOSITORIES }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoUsers         = \"${{ secrets.HEALTHCHECKSIO_USERS }}\";" >> healthChecksIo.secrets.php
-          echo "\$healthChecksIoWorkflowRuns  = \"${{ secrets.HEALTHCHECKSIO_WORKFLOW_RUNS }}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoBranches      = \"${HEALTHCHECKSIO_BRANCHES}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoIssues        = \"${HEALTHCHECKSIO_ISSUES}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoComments      = \"${HEALTHCHECKSIO_COMMENTS}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoInstallations = \"${HEALTHCHECKSIO_INSTALLATIONS}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoPushes        = \"${HEALTHCHECKSIO_PUSHES}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoPullRequests  = \"${HEALTHCHECKSIO_PULL_REQUESTS}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoRepositories  = \"${HEALTHCHECKSIO_REPOSITORIES}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoUsers         = \"${HEALTHCHECKSIO_USERS}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoWorkflowRuns  = \"${HEALTHCHECKSIO_WORKFLOW_RUNS}\";" >> healthChecksIo.secrets.php
 
       - name: 🔑 Generate Logger Configuration
         run: |

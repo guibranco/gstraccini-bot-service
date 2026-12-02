@@ -1,17 +1,3 @@
-2026-12-02T16:26:17.1693952Z   cache: npm
-2026-12-02T16:26:17.1694266Z   check-latest: false
-2026-12-02T16:26:17.1696822Z   token: ***
-2026-12-02T16:26:17.1697143Z   package-manager-cache: true
-2026-12-02T16:26:17.1697481Z ##[endgroup]
-2026-12-02T16:26:17.2880107Z Found in cache @ /opt/hostedtoolcache/node/24.22.3/x64
-2026-12-02T16:26:17.3343890Z ##[group]Environment details
-2026-12-02T16:26:17.6336047Z node: v24.22.3
-2026-12-02T16:26:17.6336636Z npm: 11.19.1
-2026-12-02T16:26:17.6337544Z yarn: 1.22.22
-2026-12-02T16:26:17.6338397Z ##[endgroup]
-2026-12-02T16:26:17.6352195Z [command]/opt/hostedtoolcache/node/24.22.3/x64/bin/npm config get cache
-2026-12-02T16:26:17.7242308Z /home/runner/.npm
-2026-12-02T16:26:17.9576972Z npm cache is not found
 2026-12-02T16:26:17.9702700Z ##[group]Run npm ci
 2026-12-02T16:26:17.9702960Z [36;1mnpm ci[0m
 2026-12-02T16:26:17.9741509Z shell: /usr/bin/bash -e {0}
@@ -56,11 +42,3 @@
 2026-12-02T16:26:19.0251998Z npm error /home/runner/.npm/_logs/2026-12-02T16_26_18_026Z-eresolve-report.txt
 2026-12-02T16:26:19.0252967Z npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-02T16_26_18_026Z-debug-0.log
 2026-12-02T16:26:19.0588478Z ##[error]Process completed with exit code 1.
-2026-12-02T16:26:19.0727583Z Post job cleanup.
-2026-12-02T16:26:19.1429170Z [command]/usr/bin/git version
-2026-12-02T16:26:19.1496297Z git version 2.56.1
-2026-12-02T16:26:19.1526097Z Temporarily overriding HOME='/home/runner/work/_temp/17cfedce-97f5-428d-aa01-11bca94d1943' before making global git config changes
-2026-12-02T16:26:19.1527211Z Adding repository directory to the temporary git global config as a safe directory
-2026-12-02T16:26:19.1530451Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gstraccini-bot-portal/gstraccini-bot-portal
-2026-12-02T16:26:19.1560782Z Removing SSH command configuration
-2026-12-02T16:26:19.1566113Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
