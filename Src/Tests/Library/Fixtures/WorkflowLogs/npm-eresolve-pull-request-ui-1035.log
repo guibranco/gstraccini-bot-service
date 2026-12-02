@@ -1,0 +1,46 @@
+2026-12-02T16:19:28.8617083Z ##[group]Run npm ci
+2026-12-02T16:19:28.8617400Z [36;1mnpm ci[0m
+2026-12-02T16:19:29.0781221Z shell: /usr/bin/bash -e {0}
+2026-12-02T16:19:29.0781721Z ##[endgroup]
+2026-12-02T16:19:31.1367037Z npm error code ERESOLVE
+2026-12-02T16:19:31.1367744Z npm error ERESOLVE could not resolve
+2026-12-02T16:19:31.1368272Z npm error
+2026-12-02T16:19:31.1368645Z npm error While resolving: typescript-eslint@8.74.0
+2026-12-02T16:19:31.1369204Z npm error Found: typescript@7.0.2
+2026-12-02T16:19:31.1369601Z npm error node_modules/typescript
+2026-12-02T16:19:31.1370074Z npm error   dev typescript@"^7.0.2" from the root project
+2026-12-02T16:19:31.1370739Z npm error   peer typescript@">=4.8.4" from ts-api-utils@2.5.0
+2026-12-02T16:19:31.1371282Z npm error   node_modules/ts-api-utils
+2026-12-02T16:19:31.1371878Z npm error     ts-api-utils@"^2.5.0" from @typescript-eslint/eslint-plugin@8.74.0
+2026-12-02T16:19:31.1372768Z npm error     node_modules/typescript-eslint/node_modules/@typescript-eslint/eslint-plugin
+2026-12-02T16:19:31.1373576Z npm error       @typescript-eslint/eslint-plugin@"8.74.0" from typescript-eslint@8.74.0
+2026-12-02T16:19:31.1374181Z npm error       node_modules/typescript-eslint
+2026-12-02T16:19:31.1375038Z npm error         dev typescript-eslint@"^8.74.0" from the root project
+2026-12-02T16:19:31.1375717Z npm error     ts-api-utils@"^2.5.0" from @typescript-eslint/type-utils@8.74.0
+2026-12-02T16:19:31.1376655Z npm error     node_modules/typescript-eslint/node_modules/@typescript-eslint/eslint-plugin/node_modules/@typescript-eslint/type-utils
+2026-12-02T16:19:31.1377672Z npm error       @typescript-eslint/type-utils@"8.74.0" from @typescript-eslint/eslint-plugin@8.74.0
+2026-12-02T16:19:31.1378580Z npm error       node_modules/typescript-eslint/node_modules/@typescript-eslint/eslint-plugin
+2026-12-02T16:19:31.1379364Z npm error         @typescript-eslint/eslint-plugin@"8.74.0" from typescript-eslint@8.74.0
+2026-12-02T16:19:31.1379995Z npm error         node_modules/typescript-eslint
+2026-12-02T16:19:31.1380550Z npm error     1 more (@typescript-eslint/typescript-estree)
+2026-12-02T16:19:31.1380999Z npm error
+2026-12-02T16:19:31.1381370Z npm error Could not resolve dependency:
+2026-12-02T16:19:31.1381924Z npm error peer typescript@">=4.8.4 <6.1.0" from typescript-eslint@8.74.0
+2026-12-02T16:19:31.1382509Z npm error node_modules/typescript-eslint
+2026-12-02T16:19:31.1383022Z npm error   dev typescript-eslint@"^8.74.0" from the root project
+2026-12-02T16:19:31.1383543Z npm error
+2026-12-02T16:19:31.1383974Z npm error Conflicting peer dependency: typescript@6.0.3
+2026-12-02T16:19:31.1384491Z npm error node_modules/typescript
+2026-12-02T16:19:31.1385622Z npm error   peer typescript@">=4.8.4 <6.1.0" from typescript-eslint@8.74.0
+2026-12-02T16:19:31.1386181Z npm error   node_modules/typescript-eslint
+2026-12-02T16:19:31.1386751Z npm error     dev typescript-eslint@"^8.74.0" from the root project
+2026-12-02T16:19:31.1387206Z npm error
+2026-12-02T16:19:31.1387663Z npm error Fix the upstream dependency conflict, or retry
+2026-12-02T16:19:31.1388222Z npm error this command with --force or --legacy-peer-deps
+2026-12-02T16:19:31.1388834Z npm error to accept an incorrect (and potentially broken) dependency resolution.
+2026-12-02T16:19:31.1389366Z npm error
+2026-12-02T16:19:31.1389670Z npm error
+2026-12-02T16:19:31.1390012Z npm error For a full report see:
+2026-12-02T16:19:31.1390577Z npm error /home/runner/.npm/_logs/2026-12-02T16_19_29_123Z-eresolve-report.txt
+2026-12-02T16:19:31.1391386Z npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-02T16_19_29_123Z-debug-0.log
+2026-12-02T16:19:31.1554049Z ##[error]Process completed with exit code 1.
