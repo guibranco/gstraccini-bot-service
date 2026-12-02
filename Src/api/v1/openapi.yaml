@@ -177,6 +177,7 @@ paths:
               - syncInstallations
               - syncRepositories
               - users
+              - workflowRuns
       responses:
         '202':
           description: Job accepted and running in background
