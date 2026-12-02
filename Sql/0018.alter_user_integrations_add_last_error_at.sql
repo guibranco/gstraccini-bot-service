@@ -11,5 +11,5 @@
 -- The bot's API returns it (GET /v1/integrations/ → `lastErrorAt`) so the portal can show when it happened.
 -- Saving the integration again through the API clears both columns.
 
-ALTER TABLE `user_integrations`
-    ADD COLUMN `LastErrorAt` TIMESTAMP NULL DEFAULT NULL AFTER `LastError`;
+ALTER TABLE user_integrations
+    ADD COLUMN LastErrorAt TIMESTAMP NULL DEFAULT NULL;

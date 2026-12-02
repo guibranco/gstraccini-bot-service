@@ -162,7 +162,7 @@ class OwnerTokenResolverTest extends TestCase
     protected function setUp(): void
     {
         $this->crypto = new CryptoHelper(base64_encode(str_repeat("k", 32)));
-        OwnerTokenResolver::forgetIssuedTokens();
+        $this->createResolver("")->forgetIssuedTokens();
 
     }//end setUp()
 
@@ -370,7 +370,7 @@ class OwnerTokenResolverTest extends TestCase
         $resolver->recordGitHubError("stored-token", 403, str_repeat("e", 900));
 
         $recorded = $resolver->warnings[InMemoryOwnerTokenResolver::USER_ID];
-        $this->assertStringStartsWith(str_repeat("e", OwnerTokenResolver::LAST_ERROR_LENGTH) . " (", $recorded);
+        $this->assertStringStartsWith(sprintf("%s (", str_repeat("e", OwnerTokenResolver::LAST_ERROR_LENGTH)), $recorded);
 
     }//end testTruncatesLongErrors()
 

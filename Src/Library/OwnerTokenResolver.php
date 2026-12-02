@@ -135,7 +135,7 @@ class OwnerTokenResolver extends IntegrationKeyResolver
      *
      * @return void
      */
-    public static function forgetIssuedTokens(): void
+    public function forgetIssuedTokens(): void
     {
         self::$issued = [];
 

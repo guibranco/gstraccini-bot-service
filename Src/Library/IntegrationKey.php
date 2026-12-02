@@ -23,7 +23,7 @@ final class IntegrationKey
         public readonly string $key,
         public readonly string $login,
         public readonly int $userId,
-        public readonly string $encryptedKey = ""
+        public readonly string $encryptedKey
     ) {
 
     }//end __construct()
