@@ -7,7 +7,7 @@ if (file_exists($apiSecretsFile)) {
     require_once $apiSecretsFile;
 }
 
-$validJobs = ['branches', 'checkup', 'comments', 'installations', 'issues', 'pullRequests', 'pushes', 'repositories', 'syncInstallations', 'syncRepositories', 'users'];
+$validJobs = ['branches', 'checkup', 'comments', 'installations', 'issues', 'pullRequests', 'pushes', 'repositories', 'syncInstallations', 'syncRepositories', 'users', 'workflowRuns'];
 
 $providedKey = $_SERVER['HTTP_X_API_KEY'] ?? '';
 if (empty($providedKey) || !isset($apiKey) || !hash_equals($apiKey, $providedKey)) {
