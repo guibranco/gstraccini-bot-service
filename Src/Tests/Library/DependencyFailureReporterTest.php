@@ -29,14 +29,14 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @var FakeGitHub
      */
-    private FakeGitHub $github;
+    private ?FakeGitHub $github = null;
 
     /**
      * The reporter under test.
      *
      * @var DependencyFailureReporter
      */
-    private DependencyFailureReporter $reporter;
+    private ?DependencyFailureReporter $reporter = null;
 
 
     /**

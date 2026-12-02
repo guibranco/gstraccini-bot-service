@@ -23,7 +23,7 @@ class DependencyFailureDetectorTest extends TestCase
      *
      * @var DependencyFailureDetector
      */
-    private DependencyFailureDetector $detector;
+    private ?DependencyFailureDetector $detector = null;
 
 
     /**
