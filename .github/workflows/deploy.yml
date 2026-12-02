@@ -94,6 +94,7 @@ jobs:
           echo "\$healthChecksIoPullRequests  = \"${{ secrets.HEALTHCHECKSIO_PULL_REQUESTS }}\";" >> healthChecksIo.secrets.php
           echo "\$healthChecksIoRepositories  = \"${{ secrets.HEALTHCHECKSIO_REPOSITORIES }}\";" >> healthChecksIo.secrets.php
           echo "\$healthChecksIoUsers         = \"${{ secrets.HEALTHCHECKSIO_USERS }}\";" >> healthChecksIo.secrets.php
+          echo "\$healthChecksIoWorkflowRuns  = \"${{ secrets.HEALTHCHECKSIO_WORKFLOW_RUNS }}\";" >> healthChecksIo.secrets.php
 
       - name: 🔑 Generate Logger Configuration
         run: |

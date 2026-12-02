@@ -13,7 +13,8 @@
     "issues": false,
     "pull_requests": false,
     "pushes": false,
-    "repositories": true
+    "repositories": true,
+    "workflow_runs": false
   },
   "logStream": {
     "enabled": true,

@@ -1,0 +1,137 @@
+<?php
+
+namespace GuiBranco\GStracciniBot\Library;
+
+/**
+ * Builds the pull request comment about a workflow run that failed because
+ * of a dependency. There is one comment per workflow, found again by its
+ * marker, so a later failure of the same workflow updates it.
+ */
+class DependencyFailureCommentBuilder
+{
+    /** Start of the marker; the workflow id and " -->" follow. */
+    public const MARKER_PREFIX = "<!-- gstraccini-bot:dependency-failure:";
+
+
+    /**
+     * The marker of a workflow's comment.
+     *
+     * @param int $workflowId The workflow.
+     *
+     * @return string
+     */
+    public function marker(int $workflowId): string
+    {
+        return self::MARKER_PREFIX . $workflowId . " -->";
+
+    }//end marker()
+
+
+    /**
+     * The comment.
+     *
+     * @param int                            $workflowId   The workflow.
+     * @param string                         $workflowName The workflow's name, e.g. "Build and Test on Pull Request".
+     * @param string                         $runUrl       The run's page on GitHub.
+     * @param string                         $headSha      The commit the run checked.
+     * @param WorkflowJobDependencyFailure[] $findings     The jobs that failed because of a dependency.
+     *
+     * @return string
+     */
+    public function build(int $workflowId, string $workflowName, string $runUrl, string $headSha, array $findings): string
+    {
+        $shortSha = substr($headSha, 0, 7);
+        $workflow = $this->inline($workflowName);
+
+        $body  = $this->marker($workflowId) . "\n";
+        $body .= "### 📦 Dependency problem\n\n";
+        $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha} because of a dependency:\n\n";
+
+        foreach ($findings as $finding) {
+            $body .= $this->describe($finding);
+        }
+
+        $body .= "<sub>Detected from the job logs of {$shortSha}. A dependency bot update can't pass until this is resolved: ";
+        $body .= "update the packages that hold it back, or ignore this version.</sub>\n";
+
+        return $body;
+
+    }//end build()
+
+
+    /**
+     * One failed job: where it failed, why, and the lines of the log that show it.
+     *
+     * @param WorkflowJobDependencyFailure $finding The job.
+     *
+     * @return string
+     */
+    private function describe(WorkflowJobDependencyFailure $finding): string
+    {
+        $failure = $finding->failure;
+        $where   = "**{$this->inline($finding->jobName)}**";
+        if ($finding->jobUrl !== "") {
+            $where = "[{$where}]({$finding->jobUrl})";
+        }
+
+        if ($finding->stepName !== null) {
+            $where .= " › {$this->inline($finding->stepName)}";
+        }
+
+        $kind = "installing packages";
+        if ($failure->kind === DependencyFailure::KIND_BUILD) {
+            $kind = "loading a package";
+        }
+
+        $excerpt = implode("\n", $failure->excerpt);
+        $fence   = $this->fence($excerpt);
+
+        $text  = "#### {$where}\n\n";
+        $text .= "{$failure->ecosystem} `{$failure->code}` while {$kind}:\n\n";
+        $text .= "> {$failure->summary}\n\n";
+        $text .= "<details><summary>Log excerpt</summary>\n\n";
+        $text .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
+        $text .= "</details>\n\n";
+
+        return $text;
+
+    }//end describe()
+
+
+    /**
+     * A name from GitHub, safe inside the comment's Markdown: on one line, without the
+     * characters that would open a link, an emphasis or HTML.
+     *
+     * @param string $value The name.
+     *
+     * @return string
+     */
+    private function inline(string $value): string
+    {
+        $value = preg_replace('/\s+/', ' ', trim($value));
+
+        return str_replace(["\\", "[", "]", "*", "_", "`", "<", ">"], ["\\\\", "\\[", "\\]", "\\*", "\\_", "\\`", "&lt;", "&gt;"], $value);
+
+    }//end inline()
+
+
+    /**
+     * A code fence longer than any run of backticks in the excerpt, so the log can't close it.
+     *
+     * @param string $excerpt The excerpt.
+     *
+     * @return string
+     */
+    private function fence(string $excerpt): string
+    {
+        $longest = 0;
+        if (preg_match_all('/`+/', $excerpt, $matches) > 0) {
+            $longest = max(array_map('strlen', $matches[0]));
+        }
+
+        return str_repeat("`", max(3, $longest + 1));
+
+    }//end fence()
+
+
+}//end class

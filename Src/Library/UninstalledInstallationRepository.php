@@ -212,6 +212,7 @@ class UninstalledInstallationRepository extends SyncRepositoryBase
         $tables[] = 'github_pull_requests';
         $tables[] = 'github_pushes';
         $tables[] = 'github_repositories';
+        $tables[] = 'github_workflow_runs';
 
         return $tables;
 
