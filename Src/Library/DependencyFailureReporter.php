@@ -126,7 +126,7 @@ class DependencyFailureReporter
     /**
      * The pull requests of the run: the ones GitHub lists on it (only those of this repository), the one
      * the webhook named, and, when there is neither (a pull request from a fork), the open pull requests
-     * whose head is the run's commit.
+     * associated with the run's commit, even if their head moved on since.
      *
      * @param string   $token             The installation token.
      * @param string   $repoPrefix        The repository's API path.
@@ -152,7 +152,8 @@ class DependencyFailureReporter
             $response = doRequestGitHub($token, "{$repoPrefix}/commits/{$run->head_sha}/pulls", null, "GET");
             $response->ensureSuccessStatus();
             foreach ((json_decode($response->getBody()) ?? []) as $pullRequest) {
-                if (($pullRequest->state ?? null) === "open" && ($pullRequest->head->sha ?? null) === $run->head_sha) {
+                // Its head may have moved on since: skipReason() decides whether the run still counts.
+                if (($pullRequest->state ?? null) === "open") {
                     $numbers[] = (int) $pullRequest->number;
                 }
             }

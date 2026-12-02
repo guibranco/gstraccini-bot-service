@@ -114,4 +114,4 @@ jobs:
         run: curl --location http://localhost:8007/repositories.php
 
       - name: 🧪 Test Workflow Runs handler
-        run: curl --location http://localhost:8007/workflowRuns.php
+        run: curl --fail --location http://localhost:8007/workflowRuns.php

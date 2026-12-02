@@ -11,12 +11,32 @@ class BotCommentUpserter
     /** Comments asked for per page, the most GitHub returns. */
     private const PER_PAGE = 100;
 
-    /** Pages looked through for the existing comment (1,000 comments). */
-    private const MAX_PAGES = 10;
+    /** Pages looked through for the existing comment (3,000 comments). */
+    private const MAX_PAGES = 30;
 
     public const CREATED   = "created";
     public const UPDATED   = "updated";
     public const UNCHANGED = "unchanged";
+
+    /**
+     * The login of the bot whose comment is kept, e.g. `gstraccini[bot]`; null for any bot.
+     *
+     * @var string|null
+     */
+    private ?string $botLogin;
+
+
+    /**
+     * Sets up the upserter.
+     *
+     * @param string|null $botLogin The login of the bot whose comment is kept, e.g. `gstraccini[bot]`.
+     *                              Without one, a comment by any bot holding the marker is kept.
+     */
+    public function __construct(?string $botLogin = null)
+    {
+        $this->botLogin = $botLogin;
+
+    }//end __construct()
 
 
     /**
@@ -30,7 +50,7 @@ class BotCommentUpserter
      *
      * @return string One of CREATED, UPDATED or UNCHANGED.
      *
-     * @throws GitHubRequestException When GitHub refuses the comment.
+     * @throws GitHubRequestException When GitHub refuses the comment, or the comments are too many to look through.
      */
     public function upsert(string $token, string $commentsUrl, string $repoPrefix, string $marker, string $body): string
     {
@@ -59,14 +79,17 @@ class BotCommentUpserter
 
 
     /**
-     * The first comment posted by a bot whose body holds the marker. Comments by people are
-     * skipped: the bot can't edit them, and one quoting the marker mustn't stand in for the bot's.
+     * The first comment posted by this bot whose body holds the marker. Comments by people and by
+     * other bots are skipped: the bot can't edit them, and one quoting the marker mustn't stand in
+     * for the bot's own.
      *
      * @param string $token       The installation token.
      * @param string $commentsUrl The comments endpoint.
      * @param string $marker      The marker.
      *
-     * @return object|null
+     * @return object|null Null when the last page was reached without finding it.
+     *
+     * @throws GitHubRequestException When the comments run past MAX_PAGES: posting then could duplicate it.
      */
     private function find(string $token, string $commentsUrl, string $marker): ?object
     {
@@ -79,7 +102,7 @@ class BotCommentUpserter
             }
 
             foreach ($comments as $comment) {
-                if (strtolower(($comment->user->type ?? "")) === "bot" && str_contains(($comment->body ?? ""), $marker) === true) {
+                if ($this->isOwnComment($comment) === true && str_contains(($comment->body ?? ""), $marker) === true) {
                     return $comment;
                 }
             }
@@ -89,9 +112,31 @@ class BotCommentUpserter
             }
         }
 
-        return null;
+        throw new GitHubRequestException("Looked through ".(self::MAX_PAGES * self::PER_PAGE)." comments without reaching the last one: not posting {$marker}, it could already be there");
 
     }//end find()
+
+
+    /**
+     * Whether a comment was posted by this bot (or, without a login, by any bot).
+     *
+     * @param object $comment The comment, as GitHub lists it.
+     *
+     * @return bool
+     */
+    private function isOwnComment(object $comment): bool
+    {
+        if (strtolower(($comment->user->type ?? "")) !== "bot") {
+            return false;
+        }
+
+        if ($this->botLogin === null) {
+            return true;
+        }
+
+        return strcasecmp(($comment->user->login ?? ""), $this->botLogin) === 0;
+
+    }//end isOwnComment()
 
 
 }//end class

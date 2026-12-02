@@ -2,6 +2,7 @@
 
 namespace GuiBranco\GStracciniBot\Handlers;
 
+use GuiBranco\GStracciniBot\Library\BotCommentUpserter;
 use GuiBranco\GStracciniBot\Library\DependencyFailureReporter;
 use GuiBranco\GStracciniBot\Library\LogContext;
 
@@ -28,11 +29,17 @@ class WorkflowRunsHandler implements IHandler
     /**
      * Sets up the handler.
      *
-     * @param DependencyFailureReporter|null $reporter Comments on the pull requests.
+     * @param DependencyFailureReporter|null $reporter Comments on the pull requests; by default as the
+     *                                                 configured bot, whose own comment is the one kept.
      */
     public function __construct(?DependencyFailureReporter $reporter = null)
     {
-        $this->reporter = ($reporter ?? new DependencyFailureReporter());
+        if ($reporter === null) {
+            $botLogin = loadConfig()->botName."[bot]";
+            $reporter = new DependencyFailureReporter(null, null, new BotCommentUpserter($botLogin));
+        }
+
+        $this->reporter = $reporter;
 
     }//end __construct()
 
