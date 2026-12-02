@@ -7,8 +7,6 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 class WorkflowJobDependencyFailure
 {
-
-
     /**
      * Creates the finding.
      *

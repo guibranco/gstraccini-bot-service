@@ -17,7 +17,6 @@ use GuiBranco\GStracciniBot\Library\LogContext;
  */
 class WorkflowRunsHandler implements IHandler
 {
-
     /**
      * Comments on the pull requests.
      *
@@ -31,7 +30,7 @@ class WorkflowRunsHandler implements IHandler
      *
      * @param DependencyFailureReporter|null $reporter Comments on the pull requests.
      */
-    public function __construct(?DependencyFailureReporter $reporter=null)
+    public function __construct(?DependencyFailureReporter $reporter = null)
     {
         $this->reporter = ($reporter ?? new DependencyFailureReporter());
 

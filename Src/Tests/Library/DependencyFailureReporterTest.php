@@ -62,7 +62,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    private function failedRun(string $conclusion="failure", ?string $log=null): void
+    private function failedRun(string $conclusion = "failure", ?string $log = null): void
     {
         $log ??= file_get_contents(__DIR__."/Fixtures/WorkflowLogs/npm-eresolve-pull-request-ui-1035.log");
 
@@ -123,7 +123,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    private function pullRequest(string $headSha=self::HEAD_SHA, string $state="open"): void
+    private function pullRequest(string $headSha = self::HEAD_SHA, string $state = "open"): void
     {
         $this->github->answer(self::REPO."/pulls/1", json_encode(["number" => 1, "state" => $state, "head" => ["sha" => $headSha]]));
 
