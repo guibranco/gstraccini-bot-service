@@ -17,6 +17,8 @@ use Lcobucci\JWT\Token\Builder;
 
 define("BOT_CHECK_MESSAGE_PREFIX", "GStraccini Checks: ");
 define("GITHUB_API_DEFAULT_BASE_URL", "https://api.github.com/");
+/** How much of a request payload goes into the log context of a failed GitHub API request. */
+const GITHUB_LOGGED_PAYLOAD_LIMIT = 4096;
 
 
 /**
@@ -87,6 +89,8 @@ function decodeGitHubResponse(Response $response, string $property, ?string $met
  * @param string accept The `accept` parameter in the `doRequestGitHub` function specifies the HTTP
  * Accept header value to be used for the request. It can be used to specify the media type of the
  * response expected from the GitHub API. The default value is "application/vnd.github+json".
+ * @param array request The request, as describeGitHubRequest() puts it, added to the log context;
+ * empty when unknown.
  *
  * @return Response The function `doRequestGitHub` returns an object of type `Response` which
  * represents the response of the GitHub API request.
@@ -187,7 +191,65 @@ function requestGitHub(
         installationTokenCache()->invalidateToken($token);
     }
 
-    return handleGitHubResponse($response, $method, $accept, $expectedStatusCodes);
+    $request = describeGitHubRequest($method, $url, $accept, is_string($data) ? $data : null, $token);
+
+    return handleGitHubResponse($response, $method, $accept, $expectedStatusCodes, $request);
+}
+
+/**
+ * Describes a GitHub API request for the log context: what was sent, never the token itself.
+ *
+ * @param string      $method The HTTP method.
+ * @param string      $url    The full URL.
+ * @param string      $accept The Accept header.
+ * @param string|null $data   The JSON-encoded payload; null for none.
+ * @param string      $token  The token the request was authorized with.
+ *
+ * @return array The method, URL, headers (token redacted down to its kind) and payload.
+ */
+function describeGitHubRequest(string $method, string $url, string $accept, ?string $data, string $token): array
+{
+    $payload = $data;
+    if ($payload !== null && strlen($payload) > GITHUB_LOGGED_PAYLOAD_LIMIT) {
+        $payload = substr($payload, 0, GITHUB_LOGGED_PAYLOAD_LIMIT) . sprintf("… (%d bytes)", strlen($data));
+    }
+
+    return [
+        'method' => $method,
+        'url' => $url,
+        'headers' => [
+            'Accept' => $accept,
+            'X-GitHub-Api-Version' => '2022-11-28',
+            'Authorization' => 'Bearer ' . describeGitHubToken($token),
+        ],
+        'payload' => $payload,
+    ];
+}
+
+/**
+ * Names the kind of a GitHub token from its prefix, so a log shows which token a request
+ * used (installation, OAuth, personal access token) without revealing it.
+ *
+ * @param string $token The token.
+ *
+ * @return string The kind and a redaction marker, e.g. "ghs_*** (installation token)".
+ */
+function describeGitHubToken(string $token): string
+{
+    $kinds = [
+        'github_pat_' => 'fine-grained personal access token',
+        'ghp_' => 'classic personal access token',
+        'ghs_' => 'installation token',
+        'gho_' => 'OAuth token',
+        'ghu_' => 'user-to-server token',
+    ];
+    foreach ($kinds as $prefix => $kind) {
+        if (str_starts_with($token, $prefix) === true) {
+            return "{$prefix}*** ({$kind})";
+        }
+    }
+
+    return '*** (unknown token kind)';
 }
 
 /**
@@ -198,16 +260,22 @@ function requestGitHub(
  * @param string   $method              The HTTP method.
  * @param string   $accept              The Accept header.
  * @param array    $expectedStatusCodes The error status codes the caller handles itself.
+ * @param array    $request             The request, as describeGitHubRequest() puts it; empty when unknown.
  *
  * @return Response The same response.
  */
-function handleGitHubResponse(Response $response, string $method, string $accept, array $expectedStatusCodes): Response
-{
+function handleGitHubResponse(
+    Response $response,
+    string $method,
+    string $accept,
+    array $expectedStatusCodes,
+    array $request = []
+): Response {
     global $logStream;
 
     $statusCode = $response->getStatusCode();
     if (in_array($statusCode, $expectedStatusCodes, true) === false) {
-        return handleResponse($response, $method, $accept);
+        return handleResponse($response, $method, $accept, $request);
     }
 
     $errorMessage = buildGitHubErrorMessage($statusCode, $response->getBody());
@@ -232,11 +300,13 @@ function handleGitHubResponse(Response $response, string $method, string $accept
  * @param string accept The `accept` parameter in the `doRequestGitHub` function specifies the HTTP
  * Accept header value to be used for the request. It can be used to specify the media type of the
  * response expected from the GitHub API. The default value is "application/vnd.github+json".
+ * @param array request The request, as describeGitHubRequest() puts it, added to the log context;
+ * empty when unknown.
  *
  * @return Response The function `handleResponse` returns the same `Response` object that was passed
  * as a parameter after logging and validating the response.
  */
-function handleResponse(Response $response, string $method, string $accept): Response
+function handleResponse(Response $response, string $method, string $accept, array $request = []): Response
 {
     global $logger, $logStream;
 
@@ -249,14 +319,14 @@ function handleResponse(Response $response, string $method, string $accept): Res
         $logger->log($errorMessage, $info);
         $logStream?->error(
             'GitHub API {method} request failed with HTTP {status}: {error}',
-            ['method' => $method, 'status' => $statusCode, 'error' => $errorMessage, 'response' => $info],
+            ['method' => $method, 'status' => $statusCode, 'error' => $errorMessage, 'request' => $request, 'response' => $info],
             "github"
         );
     } elseif (empty($body) && $method !== "DELETE" && $statusCode !== 204 && $accept !== "application/vnd.github.v3.diff") {
         $logger->log("Unexpected empty response", $info);
         $logStream?->warning(
             'GitHub API {method} request returned an unexpected empty response (HTTP {status})',
-            ['method' => $method, 'status' => $statusCode, 'response' => $info],
+            ['method' => $method, 'status' => $statusCode, 'request' => $request, 'response' => $info],
             "github"
         );
     }

@@ -112,6 +112,64 @@ class HandleResponseTest extends TestCase
 
 
     /**
+     * A failed request carries what was sent in the error context, so it can be replayed.
+     *
+     * @return void
+     */
+    public function testAFailedRequestIsInTheErrorContext(): void
+    {
+        $request = describeGitHubRequest(
+            "POST",
+            "https://api.github.com/repos/owner/repo/pulls/652/reviews",
+            "application/vnd.github+json",
+            '{"event":"APPROVE"}',
+            "github_pat_secretvalue"
+        );
+
+        handleGitHubResponse($this->answer(403, "not-on-plan.json"), "POST", "application/vnd.github+json", [], $request);
+
+        $context = $this->logStream->errors()[0]["context"];
+        $this->assertSame($request, $context["request"]);
+        $this->assertSame("https://api.github.com/repos/owner/repo/pulls/652/reviews", $context["request"]["url"]);
+        $this->assertSame('{"event":"APPROVE"}', $context["request"]["payload"]);
+
+    }//end testAFailedRequestIsInTheErrorContext()
+
+
+    /**
+     * The token never reaches the logs, only its kind.
+     *
+     * @return void
+     */
+    public function testTheTokenIsRedactedToItsKind(): void
+    {
+        $request = describeGitHubRequest("GET", "url", "application/vnd.github+json", null, "ghs_secretvalue");
+
+        $this->assertSame("Bearer ghs_*** (installation token)", $request["headers"]["Authorization"]);
+        $this->assertStringNotContainsString("secretvalue", json_encode($request));
+        $this->assertSame("*** (unknown token kind)", describeGitHubToken("v1.secretvalue"));
+        $this->assertSame("github_pat_*** (fine-grained personal access token)", describeGitHubToken("github_pat_x"));
+
+    }//end testTheTokenIsRedactedToItsKind()
+
+
+    /**
+     * A large payload is cut down, keeping its full size.
+     *
+     * @return void
+     */
+    public function testALargePayloadIsTruncated(): void
+    {
+        $data = str_repeat("a", GITHUB_LOGGED_PAYLOAD_LIMIT + 10);
+        $request = describeGitHubRequest("POST", "url", "application/vnd.github+json", $data, "ghs_x");
+
+        $expected = str_repeat("a", GITHUB_LOGGED_PAYLOAD_LIMIT) . sprintf("… (%d bytes)", strlen($data));
+        $this->assertSame($expected, $request["payload"]);
+
+    }//end testALargePayloadIsTruncated()
+
+
+    /**
      * An answer GitHub could give.
      *
      * @param int    $statusCode The status code.
