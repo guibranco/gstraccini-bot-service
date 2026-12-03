@@ -160,10 +160,10 @@ class HandleResponseTest extends TestCase
      */
     public function testALargePayloadIsTruncated(): void
     {
-        $data = str_repeat("a", GITHUB_LOGGED_PAYLOAD_LIMIT + 10);
+        $data = str_repeat("a", (GITHUB_LOGGED_PAYLOAD_LIMIT + 10));
         $request = describeGitHubRequest("POST", "url", "application/vnd.github+json", $data, "ghs_x");
 
-        $expected = str_repeat("a", GITHUB_LOGGED_PAYLOAD_LIMIT) . sprintf("… (%d bytes)", strlen($data));
+        $expected = str_repeat("a", GITHUB_LOGGED_PAYLOAD_LIMIT).sprintf("… (%d bytes)", strlen($data));
         $this->assertSame($expected, $request["payload"]);
 
     }//end testALargePayloadIsTruncated()
