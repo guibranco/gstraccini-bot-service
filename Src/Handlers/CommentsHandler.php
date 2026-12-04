@@ -51,7 +51,7 @@ class CommentsHandler implements IHandler
      *
      * @return void
      */
-    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null)
+    public function __construct(?PendingConfirmationTracker $pendingConfirmations=null)
     {
         $this->pendingConfirmations = $pendingConfirmations;
 
