@@ -205,6 +205,11 @@
         "requiresPullRequestOpen": true
     },
     {
+        "command": "npm update lock",
+        "description": "Updates the `package-lock.json` file to match `package.json` by running `npm install --package-lock-only` (only for **NPM** projects).",
+        "requiresPullRequestOpen": true
+    },
+    {
         "command": "nuget check updates",
         "description": "Checks for NuGet package updates using [dotnet-outdated](https://github.com/dotnet-outdated/dotnet-outdated) (only for **.NET** projects).",
         "parameters": [

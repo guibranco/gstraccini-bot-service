@@ -1110,7 +1110,28 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "npm-lint-fix.yml");
     }
-    
+
+    /**
+     * Executes the npm update lock command to bring package-lock.json back in sync with package.json.
+     *
+     * Triggers the `update-package-lock.yml` workflow, which runs
+     * `npm install --package-lock-only` on the target branch and commits
+     * the updated `package-lock.json` file back to the pull request (only for **NPM** projects).
+     *
+     * @param object $config   Configuration object containing bot settings.
+     * @param array  $metadata Metadata array with token, URLs, and other context.
+     * @param object $comment  The comment object that triggered this command.
+     *
+     * @return void
+     */
+    private function execute_npmUpdateLock($config, $metadata, $comment): void
+    {
+        doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
+        $body = "Updating `package-lock.json` via `npm install --package-lock-only`! :lock:";
+        doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
+        $this->callWorkflow($config, $metadata, $comment, "update-package-lock.yml");
+    }
+
     private function execute_phpcs($config, $metadata, $comment): void
     {
         preg_match(
