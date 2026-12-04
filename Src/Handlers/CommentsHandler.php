@@ -51,7 +51,7 @@ class CommentsHandler implements IHandler
      *
      * @return void
      */
-    public function __construct(?PendingConfirmationTracker $pendingConfirmations=null)
+    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null)
     {
         $this->pendingConfirmations = $pendingConfirmations;
 
@@ -117,7 +117,7 @@ class CommentsHandler implements IHandler
             $inputString
         );
     }
-    
+
     /**
      * Handles a GitHub comment to determine whether a bot command should be executed.
      * Skips bot comments, validates collaborator status, and triggers the matching command logic.
@@ -136,19 +136,19 @@ class CommentsHandler implements IHandler
     public function handleItem($comment): void
     {
         global $logStream;
-    
+
         $repoUrl = "https://github.com/{$comment->RepositoryOwner}/{$comment->RepositoryName}/issues/{$comment->PullRequestNumber}/#issuecomment-{$comment->CommentId}";
-    
+
         $config = loadConfig();
         $sender = $comment->CommentSender;
-    
+
         $logStream?->info(
             'Processing comment from {sender} on {repo}#{pr}',
             (new LogContext(repo: "{$comment->RepositoryOwner}/{$comment->RepositoryName}", pr: $comment->PullRequestNumber, comment_id: $comment->CommentId, sender: $sender))->toArray(),
             "comments",
             $comment->DeliveryIdText
         );
-    
+
         $action = $comment->Action ?? "created";
         if ($action === "edited" && $sender === $config->botName . "[bot]") {
             $metadata = $this->buildMetadata($comment, $config);
@@ -210,20 +210,20 @@ class CommentsHandler implements IHandler
             }
             return;
         }
-    
+
         $pullRequestIsOpen = $this->checkIfPullRequestIsOpen($metadata);
         $executedAtLeastOne = false;
-    
+
         foreach ($config->commands as $command) {
             $expression = "@" . $config->botName . " " . $command->command;
             if (stripos($comment->CommentBody, $expression) === false) {
                 continue;
             }
-    
+
             $executedAtLeastOne = true;
             $this->dispatchCommand($config, $metadata, $comment, $command, $pullRequestIsOpen);
         }
-    
+
         if (!$executedAtLeastOne) {
             $logStream?->warning(
                 'No matching command found in comment from {sender} on {repo}',
@@ -235,7 +235,7 @@ class CommentsHandler implements IHandler
             $this->reactToComment($comment, "-1");
         }
     }
-    
+
     /**
      * Runs one bot command for a comment, refusing it when it needs an open pull request.
      *
@@ -299,10 +299,10 @@ class CommentsHandler implements IHandler
         $repoPrefix = "repos/{$comment->RepositoryOwner}/{$comment->RepositoryName}";
         $reactionUrl = "{$repoPrefix}/issues/comments/{$comment->CommentId}/reactions";
         $token = generateInstallationAccessToken((string) $comment->InstallationId);
-    
+
         doRequestGitHub($token, $reactionUrl, ["content" => $reaction], "POST");
     }
-    
+
     /**
      * Posts a comment message back to a GitHub issue or PR.
      *
@@ -331,7 +331,7 @@ class CommentsHandler implements IHandler
         $body = "I'm sorry @{$comment->CommentSender}, I can't do that. You don't have access to `{$repository}`. :pleading_face:";
         $this->postComment($metadata, $body);
     }
-    
+
     /**
      * Checks if the comment sender is a collaborator in the repository.
      *
@@ -345,7 +345,7 @@ class CommentsHandler implements IHandler
         $collaboratorUrl = $metadata["repoPrefix"] . "/collaborators/" . $comment->CommentSender;
         $response = doRequestGitHub($metadata["token"], $collaboratorUrl, null, "GET");
         $status   = $response->getStatusCode();
-    
+
         # 204 → collaborator; 404 → not collaborator; anything else → treat as failure / not collaborator
         if ($status === 204) {
             return true;
@@ -353,12 +353,12 @@ class CommentsHandler implements IHandler
         if ($status === 404) {
             return false;
         }
-    
+
         # Log unexpected status codes and fall back to “not collaborator”
         error_log("$this->isCollaborator(): unexpected status {$status} for {$collaboratorUrl}");
         return false;
     }
-    
+
     /**
      * Builds a metadata array for use across GitHub API calls and command execution.
      *
@@ -376,11 +376,11 @@ class CommentsHandler implements IHandler
             'pullRequest' => $comment->PullRequestNumber
         ]);
         $token = generateInstallationAccessToken((string) $comment->InstallationId);
-    
+
         $prefix = "I'm sorry @" . $comment->CommentSender;
         $suffix = ", I can't do that.";
         $emoji = " :pleading_face:";
-    
+
         return [
             "token" => $token,
             "repoPrefix" => $repoPrefix,
@@ -403,7 +403,7 @@ class CommentsHandler implements IHandler
             ]
         ];
     }
-    
+
     private function execute_help($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
@@ -468,7 +468,7 @@ class CommentsHandler implements IHandler
 
         $this->dispatchCommand($config, $triggerMetadata, $trigger, $command, $this->checkIfPullRequestIsOpen($triggerMetadata));
     }
-    
+
     /**
      * Finds the parameterless command ticked in a help comment that hasn't triggered anything yet.
      *
@@ -507,7 +507,7 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         if (count($matches) === 2) {
             $projectPath = $matches[1];
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
@@ -522,7 +522,7 @@ class CommentsHandler implements IHandler
             return;
         }
     }
-    
+
     private function execute_appveyorBuild($config, $metadata, $comment): void
     {
         preg_match(
@@ -530,23 +530,23 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         $appVeyorKey = $this->getAppVeyorKey($metadata, $comment);
         if ($appVeyorKey === null) {
             return;
         }
 
         $project = $this->getAppVeyorProject($appVeyorKey, $metadata, $comment);
-    
+
         if ($project == null) {
             return;
         }
-    
+
         $data = array(
             "accountName" => $project->accountName,
             "projectSlug" => $project->slug
         );
-    
+
         if (count($matches) === 2 && $matches[1] === "commit") {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
             $data["branch"] = $metadata["headRef"];
@@ -560,7 +560,7 @@ class CommentsHandler implements IHandler
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return;
         }
-    
+
         $buildResponse = requestAppVeyor($appVeyorKey, "POST", "builds", $data);
         if ($buildResponse->getStatusCode() !== 200) {
             $commentBody = (new AppVeyorErrorCommentBuilder())->build("build", $buildResponse->getStatusCode(), (string) $buildResponse->getBody());
@@ -576,7 +576,7 @@ class CommentsHandler implements IHandler
             "Version: " . $version . "\r\n";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $commentBody), "POST");
     }
-    
+
     private function execute_appveyorBumpVersion($config, $metadata, $comment): void
     {
         preg_match(
@@ -584,18 +584,18 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         $appVeyorKey = $this->getAppVeyorKey($metadata, $comment);
         if ($appVeyorKey === null) {
             return;
         }
 
         $project = $this->getAppVeyorProject($appVeyorKey, $metadata, $comment);
-    
+
         if ($project == null) {
             return;
         }
-    
+
         $url = "projects/" . $project->accountName . "/" . $project->slug . "/settings";
         $settingsResponse = requestAppVeyor($appVeyorKey, "GET", $url, null);
         if ($settingsResponse->getStatusCode() !== 200) {
@@ -604,9 +604,9 @@ class CommentsHandler implements IHandler
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $commentBody), "POST");
             return;
         }
-    
+
         $settings = json_decode($settingsResponse->getBody());
-    
+
         if (count($matches) === 2 && $matches[1] === "build") {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
             $this->updateNextBuildNumber($appVeyorKey, $metadata, $project, $settings->settings->nextBuildNumber + 1);
@@ -620,7 +620,7 @@ class CommentsHandler implements IHandler
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         }
     }
-    
+
     private function execute_appveyorRegister($config, $metadata, $comment): void
     {
         $appVeyorKey = $this->getAppVeyorKey($metadata, $comment);
@@ -639,7 +639,7 @@ class CommentsHandler implements IHandler
             return;
         }
         $register = json_decode($registerResponse->getBody());
-    
+
         $link = "https://ci.appveyor.com/project/" .
             $register->accountName . "/" . $register->slug;
         $commentBody = "AppVeyor registered! :rocket:\r\n\r\n" .
@@ -647,7 +647,7 @@ class CommentsHandler implements IHandler
             "Slug: " . $register->slug . "\r\n";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $commentBody), "POST");
     }
-    
+
     private function execute_appveyorReset($config, $metadata, $comment): void
     {
         $appVeyorKey = $this->getAppVeyorKey($metadata, $comment);
@@ -656,14 +656,14 @@ class CommentsHandler implements IHandler
         }
 
         $project = $this->getAppVeyorProject($appVeyorKey, $metadata, $comment);
-    
+
         if ($project == null) {
             return;
         }
-    
+
         $this->updateNextBuildNumber($appVeyorKey, $metadata, $project, 0);
     }
-    
+
     private function execute_bumpVersion($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
@@ -672,7 +672,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "bump-version.yml");
     }
-    
+
     private function execute_cargoClippy($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
@@ -680,7 +680,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "cargo-clippy.yml");
     }
-    
+
     private function execute_changeRunner($config, $metadata, $comment): void
     {
         preg_match(
@@ -688,29 +688,29 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         if (count($matches) < 2) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $metadata["errorMessages"]["invalidParameter"]), "POST");
             return;
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $parameters = array("runner" => $matches[1]);
         $jobs = isset($matches[2]) ? trim($matches[2]) : "";
         if ($jobs !== "" && $jobs !== "all") {
             $parameters["jobs"] = $jobs;
         }
-    
+
         $body = "Changing the GitHub Actions runner to `{$matches[1]}`! :runner:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "change-runner.yml", $parameters);
     }
-    
+
     private function execute_codacyBypass($config, $metadata, $comment): void
     {
         global $codacyApiToken, $logger;
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $codacyUrl = "https://app.codacy.com/gh/{$comment->RepositoryOwner}/{$comment->RepositoryName}/pull-requests/{$comment->PullRequestNumber}/issues";
         $body = "Bypassing the Codacy analysis for this [pull request]({$codacyUrl})! :warning:";
@@ -723,7 +723,7 @@ class CommentsHandler implements IHandler
             // TODO: Store comment ID in the table of bot-interactions
         }
     }
-    
+
     /**
      * Executes the process to reanalyze a commit in Codacy and updates GitHub with comments and reactions.
      *
@@ -743,7 +743,7 @@ class CommentsHandler implements IHandler
     private function execute_codacyReanalyzeCommit($config, $metadata, $comment): void
     {
         global $codacyApiToken, $logger;
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $codacyUrl = "https://app.codacy.com/gh/{$comment->RepositoryOwner}/{$comment->RepositoryName}/commits/{$metadata["headSha"]}/issues";
         $body = "Reanalyzing the commit {$metadata["headSha"]} in [Codacy]({$codacyUrl})! :warning:";
@@ -751,21 +751,21 @@ class CommentsHandler implements IHandler
         $codacy = new Codacy($codacyApiToken, $logger);
         $codacy->reanalyzeCommit($comment->RepositoryOwner, $comment->RepositoryName, $metadata["headSha"]);
     }
-    
+
     private function execute_copyLabels($config, $metadata, $comment): void
     {
         global $logStream;
 
         $pattern = '/\b(\w+)\/(\w+)\b/';
         preg_match($pattern, $comment->CommentBody, $matches);
-    
+
         if (count($matches) !== 3) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             $body = $metadata["errorMessages"]["invalidParameter"];
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return;
         }
-    
+
         $owner = $matches[1];
         $repository = $matches[2];
 
@@ -779,19 +779,19 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "+1"), "POST");
         $body = array("body" => "Copying labels from [{$owner}/{$repository}](https://github.com/{$owner}/{$repository})! :label:");
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], $body, "POST");
-    
+
         $repositoryManager = new RepositoryManager();
         $labelsToCreate = $repositoryManager->getLabels($metadata["token"], $owner, $repository);
         $existingLabels = $repositoryManager->getLabels($metadata["token"], $comment->RepositoryOwner, $comment->RepositoryName);
-    
+
         $labelsToUpdateObject = array();
         $labelsToCreate = array_filter($labelsToCreate, function ($label) use ($existingLabels, &$labelsToUpdateObject) {
             $existingLabel = array_filter($existingLabels, function ($existingLabel) use ($label) {
                 return strtolower($existingLabel["name"]) === strtolower($label["name"]);
             });
-    
+
             $total = count($existingLabel);
-    
+
             if ($total > 0) {
                 $existingLabel = array_values($existingLabel);
                 $labelToUpdate = [];
@@ -800,10 +800,10 @@ class CommentsHandler implements IHandler
                 $labelToUpdate["new_name"] = $label["name"];
                 $labelsToUpdateObject[$existingLabel[0]["name"]] = $labelToUpdate;
             }
-    
+
             return $total === 0;
         });
-    
+
         $labelsToCreateObject = array_map(function ($label) {
             $newLabel = [];
             $newLabel["color"] = substr($label["color"], 1);
@@ -811,30 +811,30 @@ class CommentsHandler implements IHandler
             $newLabel["name"] = $label["name"];
             return $newLabel;
         }, $labelsToCreate);
-    
+
         $totalLabelsToCreate = count($labelsToCreateObject);
         $totalLabelsToUpdate = count($labelsToUpdateObject);
-    
+
         $logStream?->info(
             'Labels of {repo}: {toCreate} to create, {toUpdate} to update',
             (new LogContext(repo: "{$comment->RepositoryOwner}/{$comment->RepositoryName}", pr: $comment->PullRequestNumber, toCreate: $totalLabelsToCreate, toUpdate: $totalLabelsToUpdate))->toArray(),
             "comments",
             $comment->DeliveryIdText
         );
-    
+
         if ($totalLabelsToCreate === 0 && $totalLabelsToUpdate === 0) {
             $body = array("body" => "No labels to create or update! :no_entry:");
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], $body, "POST");
             return;
         }
-    
+
         $body = array("body" => "Creating {$totalLabelsToCreate} labels and updating {$totalLabelsToUpdate} labels! :label:");
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], $body, "POST");
-    
+
         $labelService = new LabelService();
         $labelService->processLabels($labelsToCreateObject, $labelsToUpdateObject, $metadata["token"], $metadata["labelsUrl"]);
     }
-    
+
     /**
      * Executes the composer update lock command to regenerate the composer.lock file.
      *
@@ -855,7 +855,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "update-composer-lock.yml");
     }
-    
+
     private function execute_copyIssue($config, $metadata, $comment): void
     {
         preg_match(
@@ -863,14 +863,14 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         if (count($matches) !== 3) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             $body = $metadata["errorMessages"]["invalidParameter"];
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return;
         }
-    
+
         $targetRepository = $matches[1] . "/" . $matches[2];
 
         // The installation token can write to every repository of the installation: the sender must be able to as well.
@@ -881,37 +881,37 @@ class CommentsHandler implements IHandler
         }
 
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "+1"), "POST");
-    
+
         $issueUpdatedResponse = doRequestGitHub($metadata["token"], $metadata["issueUrl"], null, "GET");
         $issueUpdated = json_decode($issueUpdatedResponse->getBody());
 
         $newIssueUrl = "repos/" . $targetRepository . "/issues";
         $newIssue = array("title" => $issueUpdated->title, "body" => $issueUpdated->body, "labels" => $issueUpdated->labels);
-    
+
         $createdIssueResponse = doRequestGitHub($metadata["token"], $newIssueUrl, $newIssue, "POST");
         if ($createdIssueResponse->getStatusCode() !== 201) {
             $body = "Error copying issue: {$createdIssueResponse->getStatusCode()}";
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return;
         }
-    
+
         $createdIssue = json_decode($createdIssueResponse->getBody());
-    
+
         $number = $createdIssue->number;
-    
+
         $target = "{$targetRepository}#{$number}";
         $targetUrl = $createdIssue->html_url;
-    
+
         $source = "{$comment->RepositoryOwner}/{$comment->RepositoryName}#{$comment->PullRequestNumber}";
         $sourceUrl = "https://github.com/{$comment->RepositoryOwner}/{$comment->RepositoryName}/issues/{$comment->PullRequestNumber}";
-    
+
         $body = "Issue copied to [$target]({$targetUrl})";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
-    
+
         $body = "Issue copied from [$source]($sourceUrl)";
         doRequestGitHub($metadata["token"], "repos/{$targetRepository}/issues/{$number}/comments", array("body" => $body), "POST");
     }
-    
+
     /**
      * Creates labels based on the provided configuration, metadata, and comment.
      *
@@ -921,7 +921,7 @@ class CommentsHandler implements IHandler
      *
      * @return void
      */
-    
+
     private function execute_createLabels($config, $metadata, $comment): void
     {
         preg_match(
@@ -929,22 +929,22 @@ class CommentsHandler implements IHandler
             $comment->CommentBody,
             $matches
         );
-    
+
         if (empty($matches) === true) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             $body = $metadata["errorMessages"]["invalidParameter"];
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return;
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
-    
+
         $style = $matches[1] ?? "icons";
         $categories = $matches[2] ?? ["all"];
-    
+
         $labelHelper = new LabelHelper();
         $result = $labelHelper->createLabels($metadata, $style, $categories);
-    
+
         switch ($result["result"]) {
             case -1:
                 $message = "No labels to create! :no_entry:";
@@ -956,11 +956,11 @@ class CommentsHandler implements IHandler
                 $message = "Creating " . $result["totalLabelsToCreate"] . " labels and updating " . $result["totalLabelsToUpdate"] . " labels! :label:";
                 break;
         }
-    
+
         $body = array("body" => $message);
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], $body, "POST");
     }
-    
+
     private function execute_csharpier($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
@@ -968,7 +968,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "csharpier.yml");
     }
-    
+
     /**
      * Executes the dotnet centralised package converter command.
      *
@@ -986,19 +986,19 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) === 2) {
             $parameters["autofix"] = $matches[1];
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $body = "Converting projects to use centralized package management using " .
             "[central-pkg-converter](https://github.com/Webreaper/CentralisedPackageConverter)! :wrench:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "dotnet-centralised-package-converter.yml", $parameters);
     }
-    
-    
+
+
     /**
      * Executes the dotnet slnx command to migrate .sln files to .slnx files.
      *
@@ -1016,8 +1016,8 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "dotnet-migrate-slnx.yml");
     }
-    
-    
+
+
     private function execute_fixCsproj($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
@@ -1025,7 +1025,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "fix-csproj.yml");
     }
-    
+
     private function execute_npmCheckUpdates($config, $metadata, $comment): void
     {
         preg_match(
@@ -1036,11 +1036,11 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) == 2) {
             $parameters["filter"] = $matches[1];
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
         $body = "Running the command [npm-check-updates]" .
             "(https://github.com/raineorshine/npm-check-updates) to update dependencies via NPM! :building_construction:";
@@ -1053,7 +1053,7 @@ class CommentsHandler implements IHandler
             $parameters
         );
     }
-    
+
     private function execute_npmDist($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
@@ -1061,7 +1061,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "npm-dist.yml");
     }
-    
+
     /**
      * Executes the NuGet check updates command using dotnet-outdated tool.
      *
@@ -1073,7 +1073,7 @@ class CommentsHandler implements IHandler
      *
      * @return void
      */
-    
+
     private function execute_nugetCheckUpdates($config, $metadata, $comment): void
     {
         preg_match(
@@ -1084,11 +1084,11 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) == 2) {
             $parameters["filter"] = $matches[1];
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
         $body = "Running [dotnet-outdated]" .
             "(https://github.com/dotnet-outdated/dotnet-outdated) " .
@@ -1102,7 +1102,7 @@ class CommentsHandler implements IHandler
             $parameters
         );
     }
-    
+
     private function execute_npmLintFix($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
@@ -1140,17 +1140,17 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) === 2) {
             $parameters["standard"] = $matches[1];
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $body = "Running [PHP_CodeSniffer](https://github.com/PHPCSStandards/PHP_CodeSniffer) on this branch! :wrench:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "phpcs-autofix.yml", $parameters);
     }
-    
+
     private function execute_pinAction($config, $metadata, $comment): void
     {
         preg_match(
@@ -1159,18 +1159,18 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) === 2) {
             $parameters["workflow"] = $matches[1];
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $body = "Pinning GitHub Actions to their commit SHA using [pin-github-action]" .
             "(https://www.npmjs.com/package/pin-github-action)! :pushpin:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "pin-github-action.yml", $parameters);
     }
-    
+
     private function execute_prettier($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
@@ -1178,7 +1178,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         $this->callWorkflow($config, $metadata, $comment, "prettier.yml");
     }
-    
+
     /**
      * Executes rerun checks based on the provided configuration, metadata, and comment.
      *
@@ -1192,11 +1192,11 @@ class CommentsHandler implements IHandler
     {
         $commandHelper = new CommandHelper();
         $type = $commandHelper->getConclusionFromComment("workflows", $config->botName, $metadata, $comment);
-    
+
         if ($type === null) {
             return;
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "eyes"), "POST");
         $pullRequestResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"], null, "GET");
         $pullRequestUpdated = json_decode($pullRequestResponse->getBody());
@@ -1204,13 +1204,13 @@ class CommentsHandler implements IHandler
         $failedWorkflowRunsResponse = doRequestGitHub($metadata["token"], $metadata["repoPrefix"] . "/actions/runs?head_sha=" . $commitSha1 . "&status=" . $type, null, "GET");
         $failedWorkflowRuns = json_decode($failedWorkflowRunsResponse->getBody());
         $total = $failedWorkflowRuns->total_count;
-    
+
         $body = "Rerunning " . $total . " " . $type . " workflow" . ($total === 1 ? "" : "s") . " on the commit `" . $commitSha1 . "`! :repeat:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
         if ($total === 0) {
             return;
         }
-    
+
         $actionsToRerun = "Rerunning the following workflows: \n";
         foreach ($failedWorkflowRuns->workflow_runs as $failedWorkflowRun) {
             $url = $metadata["repoPrefix"] . "/actions/runs/" . $failedWorkflowRun->id . "/rerun-failed-jobs";
@@ -1218,10 +1218,10 @@ class CommentsHandler implements IHandler
             $status = $response->getStatusCode() === 201 ? "🔄" : "❌";
             $actionsToRerun .= "- [" . $failedWorkflowRun->name . "](" . $failedWorkflowRun->html_url . ") - " . $status . "\n";
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $actionsToRerun), "POST");
     }
-    
+
     /**
      * Handles a GitHub comment command to revert a specific commit using a GitHub Actions workflow.
      *
@@ -1249,7 +1249,7 @@ class CommentsHandler implements IHandler
             $matches
         );
         $parameters = array();
-    
+
         if (count($matches) === 2) {
             $parameters["sha1"] = $matches[1];
             $commitUrl = $metadata["repoPrefix"] . "/commits/" . $matches[1];
@@ -1263,25 +1263,25 @@ class CommentsHandler implements IHandler
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $errorMessage), "POST");
             return;
         }
-    
+
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "rocket"), "POST");
-    
+
         $body = "Running the `git revert` operation for commit `{$matches[1]}`! :rewind:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
-    
+
         $this->callWorkflow($config, $metadata, $comment, "revert-commit.yml", $parameters);
     }
-    
+
     private function execute_review($config, $metadata, $comment): void
     {
         doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "+1"), "POST");
-    
+
         $pullRequestResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"], null, "GET");
         $pullRequestUpdated = json_decode($pullRequestResponse->getBody());
-    
+
         $commitsResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"] . "/commits?per_page=100", null, "GET");
         $commits = json_decode($commitsResponse->getBody());
-    
+
         upsertPullRequest($this->buildPullRequestRow($comment, $pullRequestUpdated));
 
         $commitsList = "";
@@ -1415,7 +1415,7 @@ class CommentsHandler implements IHandler
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => "Updating test snapshots"), "POST");
         $this->callWorkflow($config, $metadata, $comment, "update-test-snapshot.yml");
     }
-    
+
     /**
      * Detects a `.infisicalignore` suggestion posted by github-actions[bot] and, if found,
      * posts a checkbox approval comment for a maintainer to opt in to applying it.
@@ -1953,15 +1953,15 @@ class CommentsHandler implements IHandler
     private function callWorkflow($config, $metadata, $comment, $workflow, $extendedParameters = null): void
     {
         global $logger;
-    
+
         $pullRequestResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"], null, "GET");
         $pullRequest = json_decode($pullRequestResponse->getBody());
-    
+
         $tokenBot = generateInstallationAccessToken((string) $config->botRepositoryInstallationId);
         $url = "repos/" . $config->botWorkflowsRepository . "/actions/workflows/" . $workflow . "/dispatches";
-    
+
         $checkRunId = setCheckRunQueued($metadata, $pullRequest->head->sha, $workflow);
-    
+
         $data = array(
             "ref" => "main",
             "inputs" => array(
@@ -1976,7 +1976,7 @@ class CommentsHandler implements IHandler
         if ($extendedParameters !== null) {
             $data["inputs"] = array_merge($data["inputs"], $extendedParameters);
         }
-    
+
         $response = doRequestGitHub($tokenBot, $url, $data, "POST");
         if ($response->getStatusCode() !== 204) {
             $body = "Workflow {$workflow} failed: :x:\r\n\r\n```\r\n" . $response->getBody() . "\r\n```\r\n";
@@ -1984,32 +1984,32 @@ class CommentsHandler implements IHandler
             setCheckRunFailed($metadata, $checkRunId, $workflow, "Workflow failed to start: " . $response->getBody());
         }
     }
-    
+
     private function checkIfPullRequestIsOpen(&$metadata): bool
     {
         $issueResponse = doRequestGitHub($metadata["token"], $metadata["issueUrl"], null, "GET");
         if ($issueResponse->getStatusCode() !== 200) {
             return false;
         }
-    
+
         $issue = json_decode($issueResponse->getBody());
         if (isset($issue->pull_request) === false || isset($issue->state) === false || $issue->state === "closed") {
             return false;
         }
-    
+
         $pullRequestResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"], null, "GET");
         if ($pullRequestResponse->getStatusCode() !== 200) {
             return false;
         }
-    
+
         $pullRequest = json_decode($pullRequestResponse->getBody());
-    
+
         $metadata["headRef"] = $pullRequest->head->ref;
         $metadata["headSha"] = $pullRequest->head->sha;
-    
+
         return $pullRequest->state === "open";
     }
-    
+
     /**
      * Reads the AppVeyor API key stored by a user of the comment's installation
      * (the repository owner first). When none is stored, reacts and explains
@@ -2039,13 +2039,13 @@ class CommentsHandler implements IHandler
     private function getAppVeyorProject(AppVeyorCredentials $appVeyorKey, $metadata, $comment)
     {
         $project = findProjectByRepositorySlug($appVeyorKey, $comment->RepositoryOwner . "/" . $comment->RepositoryName);
-    
+
         if ($project == null) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => "Response is null"), "POST");
             return null;
         }
-    
+
         if ($project->error) {
             doRequestGitHub($metadata["token"], $metadata["reactionUrl"], array("content" => "-1"), "POST");
             $body = $project->message;
@@ -2056,22 +2056,22 @@ class CommentsHandler implements IHandler
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $body), "POST");
             return null;
         }
-    
+
         return $project;
     }
-    
+
     private function updateNextBuildNumber(AppVeyorCredentials $appVeyorKey, $metadata, $project, $nextBuildNumber): void
     {
         $data = array("nextBuildNumber" => $nextBuildNumber);
         $url = "projects/" . $project->accountName . "/" . $project->slug . "/settings/build-number";
         $updateResponse = requestAppVeyor($appVeyorKey, "PUT", $url, $data);
-    
+
         if ($updateResponse->getStatusCode() !== 204) {
             $commentBody = (new AppVeyorErrorCommentBuilder())->build("update next build number", $updateResponse->getStatusCode(), (string) $updateResponse->getBody());
             doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $commentBody), "POST");
             return;
         }
-    
+
         $commentBody = "AppVeyor next build number updated to " . $nextBuildNumber . "! :rocket:";
         doRequestGitHub($metadata["token"], $metadata["commentUrl"], array("body" => $commentBody), "POST");
     }
