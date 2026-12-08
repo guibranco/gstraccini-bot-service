@@ -7,6 +7,7 @@ use GuiBranco\GStracciniBot\Library\InstallationNotFoundException;
 use GuiBranco\GStracciniBot\Library\InstallationToken;
 use GuiBranco\GStracciniBot\Library\InstallationTokenCache;
 use GuiBranco\GStracciniBot\Library\InstallationTokenException;
+use GuiBranco\GStracciniBot\Library\OwnerTokenResolver;
 use GuiBranco\Pancake\Request;
 use GuiBranco\Pancake\Response;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
@@ -191,6 +192,8 @@ function requestGitHub(
         installationTokenCache()->invalidateToken($token);
     }
 
+    recordStoredTokenError($token, $response);
+
     $request = describeGitHubRequest($method, $url, $accept, is_string($data) ? $data : null, $token);
 
     return handleGitHubResponse($response, $method, $accept, $expectedStatusCodes, $request);
@@ -250,6 +253,27 @@ function describeGitHubToken(string $token): string
     }
 
     return '*** (unknown token kind)';
+}
+
+/**
+ * Records a GitHub refusal of a user's stored GitHub token on its integration
+ * (`user_integrations.LastError` / `LastErrorAt`), so the portal shows it.
+ * Requests made with any other token are left alone.
+ *
+ * @param string   $token    The token the request was made with.
+ * @param Response $response The GitHub answer.
+ *
+ * @return void
+ */
+function recordStoredTokenError(string $token, Response $response): void
+{
+    $statusCode = $response->getStatusCode();
+    if ($statusCode !== 401 && $statusCode !== 403) {
+        return;
+    }
+
+    $error = buildGitHubErrorMessage($statusCode, $response->getBody());
+    (new OwnerTokenResolver(null, null, null))->recordGitHubError($token, $statusCode, $error);
 }
 
 /**

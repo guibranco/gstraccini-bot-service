@@ -24,6 +24,22 @@ class OwnerTokenResolver extends IntegrationKeyResolver
     public const PROVIDER = "GitHub";
 
     /**
+     * The stored tokens handed out by resolve() in this process, keyed by
+     * their SHA-256, so a GitHub error on one can be recorded on its
+     * integration whatever request it was used for.
+     *
+     * @var array<string, IntegrationKey>
+     */
+    private static array $issued = [];
+
+    /**
+     * The stored (encrypted) values of the tokens in $issued, by the same keys.
+     *
+     * @var array<string, string>
+     */
+    private static array $issuedEncrypted = [];
+
+    /**
      * The service-wide token; the global `$gitHubUserToken` when null.
      *
      * @var string|null
@@ -69,12 +85,72 @@ class OwnerTokenResolver extends IntegrationKeyResolver
         // A database failure must not stop the pull request: find() returns null and the fallback is tried instead.
         $stored = $this->find($installationId, $repositoryOwner);
         if ($stored !== null) {
+            $hash = hash("sha256", $stored->key);
+            self::$issued[$hash] = $stored;
+            self::$issuedEncrypted[$hash] = $this->lastEncryptedKey;
             return new OwnerCredentials($stored->key, $stored->login, OwnerCredentials::SOURCE_DATABASE);
         }
 
         return $this->fallback();
 
     }//end resolve()
+
+
+    /**
+     * Records a GitHub error answered to a request made with a stored token,
+     * on the integration the token came from, so the portal shows the error
+     * and its date. Nothing is recorded for other tokens (the installation
+     * token, the fallback secret) nor for errors that don't concern the token.
+     *
+     * * HTTP 401: the token was revoked or expired — marked as an error and no longer used.
+     * * HTTP 403 (not a rate limit): the token lacks a permission — the error is recorded, the token is kept.
+     *
+     * @param string $token      The token the request was made with.
+     * @param int    $statusCode The HTTP status GitHub answered.
+     * @param string $error      The GitHub error message.
+     *
+     * @return bool Whether the error was recorded on a stored integration.
+     */
+    public function recordGitHubError(string $token, int $statusCode, string $error): bool
+    {
+        if ($statusCode !== 401 && $statusCode !== 403) {
+            return false;
+        }
+
+        if ($statusCode === 403 && stripos($error, "rate limit") !== false) {
+            return false;
+        }
+
+        $hash = hash("sha256", $token);
+        $stored = (self::$issued[$hash] ?? null);
+        if ($stored === null) {
+            return false;
+        }
+
+        $encryptedKey = self::$issuedEncrypted[$hash];
+        $disable = ($statusCode === 401);
+        if ($disable === true) {
+            // A rejected token is not handed out again: the next resolve() reads the database.
+            unset(self::$issued[$hash], self::$issuedEncrypted[$hash]);
+        }
+
+        $this->recordRequestFailure($stored, $encryptedKey, $error, $disable);
+        return true;
+
+    }//end recordGitHubError()
+
+
+    /**
+     * Forgets the stored tokens handed out so far (for tests).
+     *
+     * @return void
+     */
+    public function forgetIssuedTokens(): void
+    {
+        self::$issued = [];
+        self::$issuedEncrypted = [];
+
+    }//end forgetIssuedTokens()
 
 
     /**

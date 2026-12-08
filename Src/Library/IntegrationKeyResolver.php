@@ -18,6 +18,10 @@ use stdClass;
  */
 class IntegrationKeyResolver
 {
+    /**
+     * The size of `user_integrations.LastError`.
+     */
+    public const LAST_ERROR_LENGTH = 500;
 
     /**
      * The `user_integrations.Provider` value looked up.
@@ -46,6 +50,14 @@ class IntegrationKeyResolver
      * @var boolean
      */
     private bool $cryptoLoaded;
+
+    /**
+     * The stored (encrypted) value of the last key find() returned, so an
+     * error is recorded only on that value.
+     *
+     * @var string
+     */
+    protected string $lastEncryptedKey = "";
 
 
     /**
@@ -118,6 +130,7 @@ class IntegrationKeyResolver
         }
 
         $this->recordUsage((int) $candidate->userId);
+        $this->lastEncryptedKey = (string) $candidate->encryptedToken;
         return new IntegrationKey($key, (string) $candidate->login, (int) $candidate->userId);
 
     }//end fromDatabase()
@@ -250,6 +263,49 @@ class IntegrationKeyResolver
 
 
     /**
+     * Records that the provider refused a request made with a stored key, so
+     * the portal shows the error and when it happened. A key the provider
+     * rejects as invalid (revoked, expired) is also marked unusable; one only
+     * refused for this request (missing permission) is kept in use.
+     *
+     * A database failure is logged and ignored: the request already failed.
+     *
+     * @param IntegrationKey $key          The key the request was made with.
+     * @param string         $encryptedKey The stored (encrypted) value of the key.
+     * @param string         $error        The provider's error.
+     * @param bool           $disable      Whether the key is invalid and must no longer be used.
+     *
+     * @return void
+     */
+    public function recordRequestFailure(IntegrationKey $key, string $encryptedKey, string $error, bool $disable): void
+    {
+        global $logStream;
+
+        $error = mb_substr($error, 0, self::LAST_ERROR_LENGTH);
+
+        $context = [];
+        $context["provider"] = $this->provider;
+        $context["login"] = $key->login;
+        $context["error"] = $error;
+        $context["disabled"] = $disable;
+        $logStream?->warning("{provider} integration of {login} was refused: {error}", $context, $this->logCategory);
+
+        try {
+            if ($disable === true) {
+                $this->recordError($key->userId, $encryptedKey, $error);
+                return;
+            }
+
+            $this->recordWarning($key->userId, $encryptedKey, $error);
+        } catch (Exception $exception) {
+            $context["error"] = $exception->getMessage();
+            $logStream?->error("Unable to record the error of the {provider} integration of {login}: {error}", $context, $this->logCategory);
+        }
+
+    }//end recordRequestFailure()
+
+
+    /**
      * Marks a user's stored key as unusable, with the reason. Only the key
      * that failed is marked: one replaced in the meantime is left as it is.
      *
@@ -263,13 +319,37 @@ class IntegrationKeyResolver
     {
         $provider = $this->provider;
         $mysqli = connectToDatabase();
-        $stmt = $mysqli->prepare("UPDATE user_integrations SET Status = 'Error', LastError = ? WHERE UserId = ? AND Provider = ? AND EncryptedApiKey = ?");
+        $stmt = $mysqli->prepare("UPDATE user_integrations SET Status = 'Error', LastError = ?, LastErrorAt = NOW() WHERE UserId = ? AND Provider = ? AND EncryptedApiKey = ?");
         $stmt->bind_param("siss", $error, $userId, $provider, $encryptedToken);
         $stmt->execute();
         $stmt->close();
         $mysqli->close();
 
     }//end recordError()
+
+
+    /**
+     * Records an error of a user's stored key without marking it unusable.
+     * Only the key that failed is updated: one replaced in the meantime is
+     * left as it is.
+     *
+     * @param int    $userId         The user whose integration failed.
+     * @param string $encryptedToken The stored value that failed.
+     * @param string $error          The error returned for it.
+     *
+     * @return void
+     */
+    protected function recordWarning(int $userId, string $encryptedToken, string $error): void
+    {
+        $provider = $this->provider;
+        $mysqli = connectToDatabase();
+        $stmt = $mysqli->prepare("UPDATE user_integrations SET LastError = ?, LastErrorAt = NOW() WHERE UserId = ? AND Provider = ? AND EncryptedApiKey = ?");
+        $stmt->bind_param("siss", $error, $userId, $provider, $encryptedToken);
+        $stmt->execute();
+        $stmt->close();
+        $mysqli->close();
+
+    }//end recordWarning()
 
 
 }//end class

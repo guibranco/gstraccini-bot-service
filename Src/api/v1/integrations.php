@@ -91,7 +91,7 @@ $providerSegment = $resourceIndex !== false ? ($segments[$resourceIndex + 1] ?? 
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $stmt = $mysqli->prepare(
-        "SELECT Provider, EncryptedApiKey, Status, LastUsedAt, LastError
+        "SELECT Provider, EncryptedApiKey, Status, LastUsedAt, LastError, LastErrorAt
          FROM user_integrations WHERE UserId = ? ORDER BY Provider ASC"
     );
     $stmt->bind_param("i", $userIdInt);
@@ -107,13 +107,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 $maskedKey = null;
             }
 
-            $integrations[] = [
+            $integration = [
                 'provider' => $row['Provider'],
                 'maskedApiKey' => $maskedKey,
                 'status' => $row['Status'],
                 'lastUsedAt' => $row['LastUsedAt'],
                 'lastError' => $row['LastError'],
             ];
+            $integration['lastErrorAt'] = $row['LastErrorAt'];
+            $integrations[] = $integration;
         }
         $result->close();
     }
@@ -143,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt = $mysqli->prepare(
         "INSERT INTO user_integrations (UserId, Provider, EncryptedApiKey, Status)
          VALUES (?, ?, ?, 'Validated')
-         ON DUPLICATE KEY UPDATE EncryptedApiKey = VALUES(EncryptedApiKey), Status = 'Validated', LastError = NULL"
+         ON DUPLICATE KEY UPDATE EncryptedApiKey = VALUES(EncryptedApiKey), Status = 'Validated', LastError = NULL, LastErrorAt = NULL"
     );
     $stmt->bind_param("iss", $userIdInt, $provider, $encryptedApiKey);
     $stmt->execute();

@@ -1657,3 +1657,8 @@ components:
         lastError:
           type: string
           nullable: true
+        lastErrorAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the last error was recorded (e.g. GitHub rejected the stored token); cleared when the integration is saved again
