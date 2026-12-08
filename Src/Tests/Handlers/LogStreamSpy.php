@@ -130,6 +130,26 @@ class LogStreamSpy
 
 
     /**
+     * The errors received, in order.
+     *
+     * @return array Each one with its `message`, `context`, `category` and `traceId`.
+     */
+    public function errors(): array
+    {
+        $errors = [];
+        foreach ($this->entries as $entry) {
+            if ($entry["level"] === "error") {
+                unset($entry["level"]);
+                $errors[] = $entry;
+            }
+        }
+
+        return $errors;
+
+    }//end errors()
+
+
+    /**
      * The entries received, in order, each as its level and its message with
      * the placeholders filled in from its context, the way LogStream shows it:
      * "warning: PR owner/repo#350 has conflicts".
