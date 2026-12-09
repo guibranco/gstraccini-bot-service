@@ -5,7 +5,9 @@ namespace GuiBranco\GStracciniBot\Tests\Library;
 use GuiBranco\GStracciniBot\Library\BotCommentUpserter;
 use GuiBranco\GStracciniBot\Library\DependencyFailureCommentBuilder;
 use GuiBranco\GStracciniBot\Library\DependencyFailureReporter;
+use GuiBranco\GStracciniBot\Library\DependencyProblemNotifier;
 use GuiBranco\GStracciniBot\Library\GitHubRequestException;
+use GuiBranco\GStracciniBot\Library\PullRequestNotification;
 use GuiBranco\Pancake\RequestException;
 use PHPUnit\Framework\TestCase;
 
@@ -26,6 +28,8 @@ class DependencyFailureReporterTest extends TestCase
 
     private const JOB_ID = 143614861809;
 
+    private const INSTALLATION_ID = 12345;
+
     /**
      * The fake GitHub API.
      *
@@ -40,6 +44,13 @@ class DependencyFailureReporterTest extends TestCase
      */
     private ?DependencyFailureReporter $reporter = null;
 
+    /**
+     * Where the reporter's notifications go.
+     *
+     * @var InMemoryNotificationStore
+     */
+    private ?InMemoryNotificationStore $notifications = null;
+
 
     /**
      * Sets up a failed run of pull request #1, like guibranco/pull-request-ui#1035.
@@ -49,7 +60,8 @@ class DependencyFailureReporterTest extends TestCase
     protected function setUp(): void
     {
         $this->github   = new FakeGitHub();
-        $this->reporter = new DependencyFailureReporter();
+        $this->notifications = new InMemoryNotificationStore();
+        $this->reporter      = new DependencyFailureReporter(null, null, null, new DependencyProblemNotifier($this->notifications));
         $this->github->comments(1, []);
 
     }//end setUp()
@@ -131,7 +143,14 @@ class DependencyFailureReporterTest extends TestCase
      */
     private function pullRequest(string $headSha = self::HEAD_SHA, string $state = "open"): void
     {
-        $this->github->answer(self::REPO."/pulls/1", json_encode(["number" => 1, "state" => $state, "head" => ["sha" => $headSha]]));
+        $this->github->answer(self::REPO."/pulls/1", json_encode([
+            "id"       => 1001,
+            "node_id"  => "PR_kwDOnode1",
+            "number"   => 1,
+            "html_url" => "https://github.com/owner/repo/pull/1",
+            "state"    => $state,
+            "head"     => ["sha" => $headSha],
+        ]));
 
     }//end pullRequest()
 
@@ -453,6 +472,124 @@ class DependencyFailureReporterTest extends TestCase
         $this->assertSame([1 => BotCommentUpserter::CREATED], $result["pullRequests"]);
 
     }//end testReportsACommitDiscoveredPullRequestWhoseHeadMoved()
+
+
+/**
+     * The pull request commented on also gets a "📦 Dependency problem" notification for the
+     * website/portal, with the conflict in Markdown and the log excerpt in a ```log fence.
+     *
+     * @return void
+     */
+    public function testLogsANotificationForThePullRequest(): void
+    {
+        $this->failedRun();
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame([1], $result["notified"]);
+        $this->assertCount(1, $this->notifications->unread);
+
+        $notification = array_values($this->notifications->unread)[0];
+        $this->assertSame(PullRequestNotification::TYPE_DEPENDENCY_PROBLEM, $notification->type);
+        $this->assertSame("owner", $notification->owner);
+        $this->assertSame("repo", $notification->repo);
+        $this->assertSame(self::INSTALLATION_ID, $notification->installationId);
+        $this->assertSame("📦 Dependency problem in Build and Test on Pull Request", $notification->title);
+        $this->assertSame("https://github.com/owner/repo/pull/1", $notification->url);
+        $this->assertSame(1001, $notification->pullRequestId);
+        $this->assertSame(1, $notification->pullRequestNumber);
+        $this->assertSame("PR_kwDOnode1", $notification->pullRequestNodeId);
+
+        $message = $notification->message;
+        $this->assertStringStartsWith(
+            "The [Build and Test on Pull Request](https://github.com/owner/repo/actions/runs/".self::RUN_ID.") workflow failed on "
+            ."[aead4f6](https://github.com/owner/repo/commit/".self::HEAD_SHA.") because of a dependency:",
+            $message
+        );
+        $this->assertStringContainsString("[Build and Test](https://github.com/owner/repo/actions/runs/".self::RUN_ID."/job/".self::JOB_ID.") › Install dependencies\n", $message);
+        $this->assertStringContainsString("npm `ERESOLVE` while installing packages:\n", $message);
+        $this->assertStringContainsString("`typescript@7.0.2` is installed, but `typescript-eslint@8.74.0` requires `typescript@>=4.8.4 <6.1.0` (peer dependency).", $message);
+        $this->assertMatchesRegularExpression('/^```+log\n.*ERESOLVE/ms', $message);
+        $this->assertStringContainsString("Detected from the job logs of [aead4f6](", $message);
+        $this->assertStringNotContainsString("<details>", $message);
+
+    }//end testLogsANotificationForThePullRequest()
+
+
+    /**
+     * A workflow that fails again updates its unread notification instead of adding another one.
+     *
+     * @return void
+     */
+    public function testAFailureAgainUpdatesTheUnreadNotification(): void
+    {
+        $this->failedRun();
+        $this->pullRequest();
+
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertCount(1, $this->notifications->unread);
+        $this->assertSame(1, $this->notifications->updates);
+
+    }//end testAFailureAgainUpdatesTheUnreadNotification()
+
+
+    /**
+     * A skipped pull request (here, closed) gets no notification.
+     *
+     * @return void
+     */
+    public function testNoNotificationWithoutAComment(): void
+    {
+        $this->failedRun();
+        $this->pullRequest(self::HEAD_SHA, "closed");
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame([], $result["notified"]);
+        $this->assertSame([], $this->notifications->unread);
+
+    }//end testNoNotificationWithoutAComment()
+
+
+    /**
+     * A notification that can't be written doesn't stop the comment: it is only logged.
+     *
+     * @return void
+     */
+    public function testANotificationFailureDoesNotStopTheComment(): void
+    {
+        $this->notifications->databaseDown = true;
+        $this->failedRun();
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame([1 => BotCommentUpserter::CREATED], $result["pullRequests"]);
+        $this->assertSame([], $result["notified"]);
+        $this->assertCount(1, $this->github->posted());
+
+    }//end testANotificationFailureDoesNotStopTheComment()
+
+
+    /**
+     * Without an installation, the pull request is commented on, but no notification is logged.
+     *
+     * @return void
+     */
+    public function testNoNotificationWithoutAnInstallation(): void
+    {
+        $this->failedRun();
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
+
+        $this->assertSame([1 => BotCommentUpserter::CREATED], $result["pullRequests"]);
+        $this->assertSame([], $this->notifications->unread);
+
+    }//end testNoNotificationWithoutAnInstallation()
 
 
 }//end class

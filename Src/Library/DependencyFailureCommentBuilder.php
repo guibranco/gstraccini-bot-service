@@ -12,6 +12,9 @@ class DependencyFailureCommentBuilder
     /** Start of the marker; the workflow id and " -->" follow. */
     public const MARKER_PREFIX = "<!-- gstraccini-bot:dependency-failure:";
 
+    /** The largest notification message kept with its log excerpts (the notifications table keeps a TEXT). */
+    private const NOTIFICATION_MAX_BYTES = 60000;
+
 
     /**
      * The marker of a workflow's comment.
@@ -60,6 +63,124 @@ class DependencyFailureCommentBuilder
 
 
     /**
+     * The title of the website/portal notification; one per workflow, like the comment.
+     *
+     * @param string $workflowName The workflow's name.
+     *
+     * @return string
+     */
+    public function notificationTitle(string $workflowName): string
+    {
+        $workflow = preg_replace('/\s+/', ' ', trim($workflowName));
+
+        return mb_substr("📦 Dependency problem in {$workflow}", 0, 255);
+
+    }//end notificationTitle()
+
+
+    /**
+     * The message of the website/portal notification: the comment's content in plain Markdown
+     * (no HTML, no marker, no heading — the title carries it), with the commit linked, and each
+     * log excerpt in a ```log fence the website shows as a collapsible "Log excerpt".
+     *
+     * @param string                         $workflowName The workflow's name.
+     * @param string                         $runUrl       The run's page on GitHub.
+     * @param string                         $commitUrl    The commit's page on GitHub.
+     * @param string                         $headSha      The commit the run checked.
+     * @param WorkflowJobDependencyFailure[] $findings     The jobs that failed because of a dependency.
+     *
+     * @return string
+     */
+    public function notificationMessage(string $workflowName, string $runUrl, string $commitUrl, string $headSha, array $findings): string
+    {
+        $message = $this->notificationText($workflowName, $runUrl, $commitUrl, $headSha, $findings, true);
+
+        // The notifications table keeps a TEXT (64 KB): without the excerpts, the message still says what failed.
+        if (strlen($message) > self::NOTIFICATION_MAX_BYTES) {
+            $message = $this->notificationText($workflowName, $runUrl, $commitUrl, $headSha, $findings, false);
+        }
+
+        return $message;
+
+    }//end notificationMessage()
+
+
+    /**
+     * The notification message, with or without the log excerpts.
+     *
+     * @param string                         $workflowName The workflow's name.
+     * @param string                         $runUrl       The run's page on GitHub.
+     * @param string                         $commitUrl    The commit's page on GitHub.
+     * @param string                         $headSha      The commit the run checked.
+     * @param WorkflowJobDependencyFailure[] $findings     The jobs that failed because of a dependency.
+     * @param bool                           $withExcerpts Whether to include the log excerpts.
+     *
+     * @return string
+     */
+    private function notificationText(
+        string $workflowName,
+        string $runUrl,
+        string $commitUrl,
+        string $headSha,
+        array $findings,
+        bool $withExcerpts
+    ): string {
+        $shortSha = substr($headSha, 0, 7);
+        $commit   = "[{$shortSha}]({$commitUrl})";
+
+        $text = "The [{$this->inline($workflowName)}]({$runUrl}) workflow failed on {$commit} because of a dependency:\n\n";
+
+        foreach ($findings as $finding) {
+            $failure = $finding->failure;
+            $where   = $this->inline($finding->jobName);
+            if ($finding->jobUrl !== "") {
+                $where = "[{$where}]({$finding->jobUrl})";
+            }
+
+            if ($finding->stepName !== null) {
+                $where .= " › {$this->inline($finding->stepName)}";
+            }
+
+            $text .= "{$where}\n";
+            $text .= "{$failure->ecosystem} `{$failure->code}` while {$this->kind($failure)}:\n";
+            $text .= "{$failure->summary}\n\n";
+
+            if ($withExcerpts === true) {
+                $excerpt = implode("\n", $failure->excerpt);
+                $fence   = $this->fence($excerpt);
+                $text   .= "{$fence}log\n{$excerpt}\n{$fence}\n\n";
+            } elseif ($finding->jobUrl !== "") {
+                $text .= "The log excerpt is too long to keep here: [see the job]({$finding->jobUrl}).\n\n";
+            }
+        }
+
+        $text .= "Detected from the job logs of {$commit}. A dependency bot update can't pass until this is resolved: ";
+        $text .= "update the packages that hold it back, or ignore this version.";
+
+        return $text;
+
+    }//end notificationText()
+
+
+    /**
+     * What was being done when the dependency failed.
+     *
+     * @param DependencyFailure $failure The failure.
+     *
+     * @return string
+     */
+    private function kind(DependencyFailure $failure): string
+    {
+        if ($failure->kind === DependencyFailure::KIND_BUILD) {
+            return "loading a package";
+        }
+
+        return "installing packages";
+
+    }//end kind()
+
+
+    /**
      * One failed job: where it failed, why, and the lines of the log that show it.
      *
      * @param WorkflowJobDependencyFailure $finding The job.
@@ -78,10 +199,7 @@ class DependencyFailureCommentBuilder
             $where .= " › {$this->inline($finding->stepName)}";
         }
 
-        $kind = "installing packages";
-        if ($failure->kind === DependencyFailure::KIND_BUILD) {
-            $kind = "loading a package";
-        }
+        $kind = $this->kind($failure);
 
         $excerpt = implode("\n", $failure->excerpt);
         $fence   = $this->fence($excerpt);

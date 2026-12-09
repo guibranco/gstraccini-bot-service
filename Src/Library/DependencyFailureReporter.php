@@ -4,7 +4,9 @@ namespace GuiBranco\GStracciniBot\Library;
 
 /**
  * Comments on the open pull requests of a failed workflow run when its job
- * logs show it failed because of a dependency (see DependencyFailureDetector).
+ * logs show it failed because of a dependency (see DependencyFailureDetector),
+ * and logs a "📦 Dependency problem" notification for each of them, which the
+ * website/portal shows.
  *
  * A run on a commit that is no longer the pull request's head is still
  * reported when the workflow hasn't run on the new head: a merge of the base
@@ -34,6 +36,13 @@ class DependencyFailureReporter
      */
     private BotCommentUpserter $upserter;
 
+    /**
+     * Logs the website/portal notification.
+     *
+     * @var DependencyProblemNotifier
+     */
+    private DependencyProblemNotifier $notifier;
+
 
     /**
      * Sets up the reporter.
@@ -41,15 +50,18 @@ class DependencyFailureReporter
      * @param WorkflowRunFailureInspector|null     $inspector Finds the failed jobs and reads their logs.
      * @param DependencyFailureCommentBuilder|null $builder   Builds the comment.
      * @param BotCommentUpserter|null              $upserter  Posts or updates the comment.
+     * @param DependencyProblemNotifier|null       $notifier  Logs the website/portal notification.
      */
     public function __construct(
         ?WorkflowRunFailureInspector $inspector = null,
         ?DependencyFailureCommentBuilder $builder = null,
-        ?BotCommentUpserter $upserter = null
+        ?BotCommentUpserter $upserter = null,
+        ?DependencyProblemNotifier $notifier = null
     ) {
         $this->inspector = ($inspector ?? new WorkflowRunFailureInspector());
         $this->builder   = ($builder ?? new DependencyFailureCommentBuilder());
         $this->upserter  = ($upserter ?? new BotCommentUpserter());
+        $this->notifier  = ($notifier ?? new DependencyProblemNotifier());
 
     }//end __construct()
 
@@ -61,19 +73,22 @@ class DependencyFailureReporter
      * @param string   $repoPrefix        The repository's API path, `repos/{owner}/{repo}`.
      * @param int      $runId             The workflow run.
      * @param int|null $pullRequestNumber The pull request the webhook named, if any.
+     * @param int|null $installationId    The GitHub App installation; without it, no notification is logged.
      *
-     * @return array{findings: int, pullRequests: array<int, string>, reason: ?string} How many jobs
-     *               failed because of a dependency, what was done on each pull request (a BotCommentUpserter
-     *               outcome, or why it was skipped) and, when nothing was looked at, why.
+     * @return array{findings: int, pullRequests: array<int, string>, notified: int[], reason: ?string} How many
+     *               jobs failed because of a dependency, what was done on each pull request (a BotCommentUpserter
+     *               outcome, or why it was skipped), the pull requests a notification was logged for and, when
+     *               nothing was looked at, why.
      *
      * @throws \GuiBranco\Pancake\RequestException When GitHub can't be read.
      * @throws GitHubRequestException When GitHub refuses the comment.
      */
-    public function report(string $token, string $repoPrefix, int $runId, ?int $pullRequestNumber): array
+    public function report(string $token, string $repoPrefix, int $runId, ?int $pullRequestNumber, ?int $installationId = null): array
     {
         $result = [
             "findings"     => 0,
             "pullRequests" => [],
+            "notified"     => [],
             "reason"       => null,
         ];
 
@@ -107,8 +122,14 @@ class DependencyFailureReporter
         $body       = $this->builder->build($workflowId, (string) $run->name, (string) $run->html_url, (string) $run->head_sha, $findings);
         $marker     = $this->builder->marker($workflowId);
 
+        [$owner, $repo] = explode("/", substr($repoPrefix, strlen("repos/")), 2);
+        $commitUrl      = "https://github.com/{$owner}/{$repo}/commit/{$run->head_sha}";
+        $title          = $this->builder->notificationTitle((string) $run->name);
+        $message        = $this->builder->notificationMessage((string) $run->name, (string) $run->html_url, $commitUrl, (string) $run->head_sha, $findings);
+
         foreach ($numbers as $number) {
-            $skip = $this->skipReason($token, $repoPrefix, $number, $run);
+            $pullRequest = $this->pullRequest($token, $repoPrefix, $number);
+            $skip        = $this->skipReason($token, $repoPrefix, $pullRequest, $run);
             if ($skip !== null) {
                 $result["pullRequests"][$number] = $skip;
                 continue;
@@ -116,6 +137,10 @@ class DependencyFailureReporter
 
             $commentsUrl = "{$repoPrefix}/issues/{$number}/comments";
             $result["pullRequests"][$number] = $this->upserter->upsert($token, $commentsUrl, $repoPrefix, $marker, $body);
+
+            if ($installationId !== null && $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $title, $message) === true) {
+                $result["notified"][] = $number;
+            }
         }
 
         return $result;
@@ -165,22 +190,37 @@ class DependencyFailureReporter
 
 
     /**
-     * Why a pull request is not commented on, if it isn't: it's closed, or its head moved
-     * to a commit the workflow ran on, whose own run then is the one that counts.
+     * A pull request, as GitHub returns it.
      *
      * @param string $token      The installation token.
      * @param string $repoPrefix The repository's API path.
      * @param int    $number     The pull request.
-     * @param object $run        The workflow run.
      *
-     * @return string|null Null when the pull request is to be commented on.
+     * @return object
      */
-    private function skipReason(string $token, string $repoPrefix, int $number, object $run): ?string
+    private function pullRequest(string $token, string $repoPrefix, int $number): object
     {
         $response = doRequestGitHub($token, "{$repoPrefix}/pulls/{$number}", null, "GET");
         $response->ensureSuccessStatus();
-        $pullRequest = json_decode($response->getBody());
 
+        return json_decode($response->getBody());
+
+    }//end pullRequest()
+
+
+    /**
+     * Why a pull request is not commented on, if it isn't: it's closed, or its head moved
+     * to a commit the workflow ran on, whose own run then is the one that counts.
+     *
+     * @param string $token       The installation token.
+     * @param string $repoPrefix  The repository's API path.
+     * @param object $pullRequest The pull request.
+     * @param object $run         The workflow run.
+     *
+     * @return string|null Null when the pull request is to be commented on.
+     */
+    private function skipReason(string $token, string $repoPrefix, object $pullRequest, object $run): ?string
+    {
         if (($pullRequest->state ?? null) !== "open") {
             return "skipped: closed";
         }

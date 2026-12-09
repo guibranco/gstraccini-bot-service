@@ -13,7 +13,8 @@ use GuiBranco\GStracciniBot\Library\LogContext;
  *
  * A run that completed with a failure has its job logs read, and when they
  * show a dependency problem (an npm peer conflict, a lockfile out of sync, a
- * NuGet downgrade, …) its open pull requests get a comment explaining it.
+ * NuGet downgrade, …) its open pull requests get a comment explaining it,
+ * and a "📦 Dependency problem" notification for the website/portal.
  * Every other run is only marked as processed.
  */
 class WorkflowRunsHandler implements IHandler
@@ -70,7 +71,7 @@ class WorkflowRunsHandler implements IHandler
             $pullRequestNumber = (int) $workflowRun->PullRequestNumber;
         }
 
-        $result = $this->reporter->report($token, $repoPrefix, (int) $workflowRun->Id, $pullRequestNumber);
+        $result = $this->reporter->report($token, $repoPrefix, (int) $workflowRun->Id, $pullRequestNumber, (int) $workflowRun->InstallationId);
 
         $outcomes = [];
         foreach ($result["pullRequests"] as $number => $outcome) {
@@ -80,6 +81,7 @@ class WorkflowRunsHandler implements IHandler
         $values             = $context->toArray();
         $values["findings"] = $result["findings"];
         $values["outcome"]  = ($result["reason"] ?? implode(", ", $outcomes));
+        $values["notified"] = count($result["notified"]);
         $logStream?->info('Workflow run {run} of {repo} ({workflow}) failed: {outcome}', $values, "workflow_runs");
 
     }//end handleItem()
