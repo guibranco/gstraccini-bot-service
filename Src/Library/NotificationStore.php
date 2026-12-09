@@ -3,8 +3,9 @@
 namespace GuiBranco\GStracciniBot\Library;
 
 /**
- * Writes pull request notifications to the `notifications` table, which the
- * website/portal lists through GET /v1/notifications.
+ * Writes notifications to the `notifications` table, which the website/portal
+ * lists through GET /v1/notifications: pull request notifications (seen by the
+ * users of the installation) and user notifications (seen by that user only).
  */
 class NotificationStore
 {
@@ -12,8 +13,8 @@ class NotificationStore
 
 
     /**
-     * Adds a notification or, when the pull request already has an unread one of the same
-     * type and title, updates it instead (new message and link, moved to the top of the list),
+     * Adds a pull request notification or, when the pull request already has an unread one of the
+     * same type and title, updates it instead (new message and link, moved to the top of the list),
      * so a workflow that keeps failing doesn't pile up notifications.
      *
      * @param PullRequestNotification $notification The notification.
@@ -24,52 +25,109 @@ class NotificationStore
      */
     public function upsertUnread(PullRequestNotification $notification): void
     {
-        $table  = self::TABLE;
-        $title  = mb_substr($notification->title, 0, 255);
-        $url    = mb_substr($notification->url, 0, 500);
-        $mysqli = connectToDatabase();
+        $title = mb_substr($notification->title, 0, 255);
+        $url   = mb_substr($notification->url, 0, 500);
+
+        $this->upsert(
+            ['PullRequestNodeId = ?', 'sss', [$notification->pullRequestNodeId, $notification->type, $title]],
+            $notification->message,
+            $url,
+            [
+                'RepositoryOwner'   => ['s', $notification->owner],
+                'RepositoryName'    => ['s', $notification->repo],
+                'InstallationId'    => ['i', $notification->installationId],
+                'Type'              => ['s', $notification->type],
+                'Title'             => ['s', $title],
+                'Message'           => ['s', $notification->message],
+                'Url'               => ['s', $url],
+                'PullRequestId'     => ['i', $notification->pullRequestId],
+                'PullRequestNumber' => ['i', $notification->pullRequestNumber],
+                'PullRequestNodeId' => ['s', $notification->pullRequestNodeId],
+            ]
+        );
+
+    }//end upsertUnread()
+
+
+    /**
+     * Adds a user notification or, when the user already has an unread one of the same type and
+     * title, updates it instead (new message and link, moved to the top of the list), so a token
+     * that keeps failing doesn't pile up notifications.
+     *
+     * @param UserNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be read or written.
+     */
+    public function upsertUnreadForUser(UserNotification $notification): void
+    {
+        $title = mb_substr($notification->title, 0, 255);
+        $url   = null;
+        if ($notification->url !== null) {
+            $url = mb_substr($notification->url, 0, 500);
+        }
+
+        $this->upsert(
+            ['UserId = ?', 'iss', [$notification->userId, $notification->type, $title]],
+            $notification->message,
+            $url,
+            [
+                'UserId'  => ['i', $notification->userId],
+                'Type'    => ['s', $notification->type],
+                'Title'   => ['s', $title],
+                'Message' => ['s', $notification->message],
+                'Url'     => ['s', $url],
+            ]
+        );
+
+    }//end upsertUnreadForUser()
+
+
+    /**
+     * Updates the unread notification matching the owner condition, type and title, or adds one.
+     *
+     * @param array{0: string, 1: string, 2: array} $match   The owner condition (e.g. `UserId = ?`), the bind
+     *                                                       types of its value, the type and the title, and
+     *                                                       those three values.
+     * @param string                                $message The message to set on an existing notification.
+     * @param string|null                           $url     The link to set on an existing notification.
+     * @param array<string, array{0: string, 1: mixed}> $columns The columns of a new notification: name => [bind type, value].
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be read or written.
+     */
+    private function upsert(array $match, string $message, ?string $url, array $columns): void
+    {
+        $table                    = self::TABLE;
+        [$owner, $types, $values] = $match;
+        $mysqli                   = connectToDatabase();
 
         try {
-            $stmt = $mysqli->prepare(
-                "SELECT Sequence FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE LIMIT 1"
-            );
-            $stmt->bind_param('sss', $notification->pullRequestNodeId, $notification->type, $title);
+            $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE {$owner} AND Type = ? AND Title = ? AND IsRead = FALSE LIMIT 1");
+            $stmt->bind_param($types, ...$values);
             $existing = $this->run($stmt)->get_result()->fetch_assoc();
             $stmt->close();
 
             if ($existing !== null) {
                 $sequence = (int) $existing['Sequence'];
                 $stmt     = $mysqli->prepare("UPDATE {$table} SET Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?");
-                $stmt->bind_param('ssi', $notification->message, $url, $sequence);
+                $stmt->bind_param('ssi', $message, $url, $sequence);
                 $this->run($stmt)->close();
                 return;
             }
 
-            $stmt = $mysqli->prepare(
-                "INSERT INTO {$table}
-                    (`RepositoryOwner`, `RepositoryName`, `InstallationId`, `Type`, `Title`, `Message`, `Url`,
-                     `PullRequestId`, `PullRequestNumber`, `PullRequestNodeId`)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            );
-            $stmt->bind_param(
-                'ssissssiis',
-                $notification->owner,
-                $notification->repo,
-                $notification->installationId,
-                $notification->type,
-                $title,
-                $notification->message,
-                $url,
-                $notification->pullRequestId,
-                $notification->pullRequestNumber,
-                $notification->pullRequestNodeId
-            );
+            $names        = '`'.implode('`, `', array_keys($columns)).'`';
+            $placeholders = implode(', ', array_fill(0, count($columns), '?'));
+            $stmt         = $mysqli->prepare("INSERT INTO {$table} ({$names}) VALUES ({$placeholders})");
+            $stmt->bind_param(implode('', array_column($columns, 0)), ...array_column($columns, 1));
             $this->run($stmt)->close();
         } finally {
             $mysqli->close();
         }
 
-    }//end upsertUnread()
+    }//end upsert()
 
 
     /**

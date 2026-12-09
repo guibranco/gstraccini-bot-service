@@ -5,6 +5,7 @@ namespace GuiBranco\GStracciniBot\Tests\Library;
 use GuiBranco\GStracciniBot\Library\DatabaseException;
 use GuiBranco\GStracciniBot\Library\NotificationStore;
 use GuiBranco\GStracciniBot\Library\PullRequestNotification;
+use GuiBranco\GStracciniBot\Library\UserNotification;
 
 /**
  * Notification store whose table is an in-memory list.
@@ -18,6 +19,13 @@ class InMemoryNotificationStore extends NotificationStore
      * @var PullRequestNotification[]
      */
     public array $unread = [];
+
+    /**
+     * The unread user notifications, keyed by user id, type and title.
+     *
+     * @var UserNotification[]
+     */
+    public array $unreadForUsers = [];
 
     /**
      * How many times an unread notification was updated instead of added.
@@ -57,6 +65,31 @@ class InMemoryNotificationStore extends NotificationStore
         $this->unread[$key] = $notification;
 
     }//end upsertUnread()
+
+
+/**
+     * Keeps the user notification, replacing the unread one of the same user, type and title.
+     *
+     * @param UserNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database is down.
+     */
+    public function upsertUnreadForUser(UserNotification $notification): void
+    {
+        if ($this->databaseDown === true) {
+            throw new DatabaseException("Connection refused");
+        }
+
+        $key = "{$notification->userId}|{$notification->type}|{$notification->title}";
+        if (isset($this->unreadForUsers[$key]) === true) {
+            $this->updates++;
+        }
+
+        $this->unreadForUsers[$key] = $notification;
+
+    }//end upsertUnreadForUser()
 
 
 }//end class

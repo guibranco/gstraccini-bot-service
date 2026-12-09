@@ -522,7 +522,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    public function testAFailureAgainUpdatesTheUnreadNotification(): void
+    public function testRepeatedFailureUpdatesNotification(): void
     {
         $this->failedRun();
         $this->pullRequest();
@@ -533,7 +533,7 @@ class DependencyFailureReporterTest extends TestCase
         $this->assertCount(1, $this->notifications->unread);
         $this->assertSame(1, $this->notifications->updates);
 
-    }//end testAFailureAgainUpdatesTheUnreadNotification()
+    }//end testRepeatedFailureUpdatesNotification()
 
 
     /**
@@ -559,7 +559,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    public function testANotificationFailureDoesNotStopTheComment(): void
+    public function testNotificationFailureKeepsComment(): void
     {
         $this->notifications->databaseDown = true;
         $this->failedRun();
@@ -571,7 +571,7 @@ class DependencyFailureReporterTest extends TestCase
         $this->assertSame([], $result["notified"]);
         $this->assertCount(1, $this->github->posted());
 
-    }//end testANotificationFailureDoesNotStopTheComment()
+    }//end testNotificationFailureKeepsComment()
 
 
     /**

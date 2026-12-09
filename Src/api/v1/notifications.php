@@ -1,6 +1,7 @@
 <?php
 
-// Notifications endpoint - lists unread notifications for the UI,
+// Notifications endpoint - lists the user's unread notifications for the UI (those of their
+// installations' repositories, and their own, e.g. integration errors),
 // and lets the UI flag a specific one as read.
 
 header('Content-Type: application/json');
@@ -108,10 +109,13 @@ $stmt = $mysqli->prepare(
         PullRequestId, PullRequestNumber, PullRequestNodeId, IsRead, CreatedAt
      FROM notifications
      WHERE IsRead = FALSE
-        AND InstallationId IN (SELECT InstallationId FROM user_installations WHERE UserId = ? AND RemovedAt IS NULL)
+        AND (
+            InstallationId IN (SELECT InstallationId FROM user_installations WHERE UserId = ? AND RemovedAt IS NULL)
+            OR UserId = ?
+        )
      ORDER BY CreatedAt DESC"
 );
-$stmt->bind_param("i", $userIdInt);
+$stmt->bind_param("ii", $userIdInt, $userIdInt);
 $stmt->execute();
 $result = $stmt->get_result();
 

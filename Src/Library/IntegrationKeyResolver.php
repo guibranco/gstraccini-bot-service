@@ -164,6 +164,7 @@ class IntegrationKeyResolver
         } catch (RuntimeException $exception) {
             $context["error"] = $exception->getMessage();
             $this->recordError((int) $candidate->userId, (string) $candidate->encryptedToken, "Unable to decrypt the stored token");
+            $this->notifyIntegrationError((int) $candidate->userId, (string) $candidate->login, "The stored key can't be decrypted.", true);
             $logStream?->error("{provider} integration of {login} not used for installation #{installationId}: {error}", $context, $this->logCategory);
         }
 
@@ -264,7 +265,7 @@ class IntegrationKeyResolver
 
     /**
      * Records that the provider refused a request made with a stored key, so
-     * the portal shows the error and when it happened. A key the provider
+     * the portal shows the error and when it happened, and notifies the user. A key the provider
      * rejects as invalid (revoked, expired) is also marked unusable; one only
      * refused for this request (missing permission) is kept in use.
      *
@@ -300,9 +301,29 @@ class IntegrationKeyResolver
         } catch (Exception $exception) {
             $context["error"] = $exception->getMessage();
             $logStream?->error("Unable to record the error of the {provider} integration of {login}: {error}", $context, $this->logCategory);
+        } finally {
+            $this->notifyIntegrationError($key->userId, $key->login, $error, $disable);
         }
 
     }//end recordRequestFailure()
+
+
+    /**
+     * Logs an "integration error" notification for the user, shown by the website/portal.
+     * Never throws: IntegrationErrorNotifier logs a database failure.
+     *
+     * @param int    $userId   The user whose integration failed.
+     * @param string $login    The login of the user who stored the key.
+     * @param string $error    Why the key failed.
+     * @param bool   $disabled Whether the key is no longer used.
+     *
+     * @return void
+     */
+    protected function notifyIntegrationError(int $userId, string $login, string $error, bool $disabled): void
+    {
+        (new IntegrationErrorNotifier())->notify($userId, $this->provider, $login, $error, $disabled);
+
+    }//end notifyIntegrationError()
 
 
     /**
