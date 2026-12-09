@@ -474,12 +474,12 @@ class DependencyFailureReporterTest extends TestCase
     }//end testReportsACommitDiscoveredPullRequestWhoseHeadMoved()
 
 
-/**
-     * The pull request commented on also gets a "📦 Dependency problem" notification for the
-     * website/portal, with the conflict in Markdown and the log excerpt in a ```log fence.
-     *
-     * @return void
-     */
+    /**
+         * The pull request commented on also gets a "📦 Dependency problem" notification for the
+         * website/portal, with the conflict in Markdown and the log excerpt in a ```log fence.
+         *
+         * @return void
+         */
     public function testLogsANotificationForThePullRequest(): void
     {
         $this->failedRun();
