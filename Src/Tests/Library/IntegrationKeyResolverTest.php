@@ -47,6 +47,13 @@ class InMemoryIntegrationKeyResolver extends IntegrationKeyResolver
     public array $errors = [];
 
     /**
+     * The integration error notifications, as [userId, login, error, disabled].
+     *
+     * @var array[]
+     */
+    public array $notified = [];
+
+    /**
      * Whether findCandidate() fails as the database would.
      *
      * @var boolean
@@ -102,6 +109,23 @@ class InMemoryIntegrationKeyResolver extends IntegrationKeyResolver
         $this->errors[$userId] = $error;
 
     }//end recordError()
+
+
+    /**
+     * Keeps the notification instead of writing it to the database.
+     *
+     * @param int    $userId   The user whose integration failed.
+     * @param string $login    The login of the user who stored the key.
+     * @param string $error    Why the key failed.
+     * @param bool   $disabled Whether the key is no longer used.
+     *
+     * @return void
+     */
+    protected function notifyIntegrationError(int $userId, string $login, string $error, bool $disabled): void
+    {
+        $this->notified[] = [$userId, $login, $error, $disabled];
+
+    }//end notifyIntegrationError()
 
 
 }//end class
@@ -209,6 +233,9 @@ class IntegrationKeyResolverTest extends TestCase
 
         $this->assertNull($resolver->find(123, "octo-org"));
         $this->assertArrayHasKey(InMemoryIntegrationKeyResolver::USER_ID, $resolver->errors);
+        $this->assertCount(1, $resolver->notified);
+        $this->assertSame(InMemoryIntegrationKeyResolver::USER_ID, $resolver->notified[0][0]);
+        $this->assertTrue($resolver->notified[0][3], "An undecryptable key is no longer used.");
         $this->assertSame([], $resolver->used);
 
     }//end testRecordsUndecryptableKey()

@@ -48,6 +48,13 @@ class InMemoryOwnerTokenResolver extends OwnerTokenResolver
     public array $errors = [];
 
     /**
+     * The integration error notifications, as [userId, login, error, disabled].
+     *
+     * @var array[]
+     */
+    public array $notified = [];
+
+    /**
      * The errors recorded without disabling the token, keyed by user id.
      *
      * @var string[]
@@ -126,6 +133,23 @@ class InMemoryOwnerTokenResolver extends OwnerTokenResolver
         $this->warnings[$userId] = "{$error} ({$encryptedToken})";
 
     }//end recordWarning()
+
+
+    /**
+     * Keeps the notification instead of writing it to the database.
+     *
+     * @param int    $userId   The user whose integration failed.
+     * @param string $login    The login of the user who stored the key.
+     * @param string $error    Why the key failed.
+     * @param bool   $disabled Whether the key is no longer used.
+     *
+     * @return void
+     */
+    protected function notifyIntegrationError(int $userId, string $login, string $error, bool $disabled): void
+    {
+        $this->notified[] = [$userId, $login, $error, $disabled];
+
+    }//end notifyIntegrationError()
 
 
 }//end class
@@ -308,6 +332,9 @@ class OwnerTokenResolverTest extends TestCase
         $this->assertStringContainsString("Bad credentials", $resolver->errors[InMemoryOwnerTokenResolver::USER_ID]);
         $this->assertStringContainsString($resolver->candidate->encryptedToken, $resolver->errors[InMemoryOwnerTokenResolver::USER_ID]);
         $this->assertSame([], $resolver->warnings);
+        $this->assertCount(1, $resolver->notified);
+        $this->assertStringContainsString("Bad credentials", $resolver->notified[0][2]);
+        $this->assertTrue($resolver->notified[0][3], "A rejected token is no longer used.");
 
         // The rejected token is forgotten: a second error isn't recorded again.
         $this->assertFalse($resolver->recordGitHubError("stored-token", 401, "Bad credentials"));
@@ -331,6 +358,8 @@ class OwnerTokenResolverTest extends TestCase
         $this->assertTrue($recorded);
         $this->assertStringContainsString("Resource not accessible", $resolver->warnings[InMemoryOwnerTokenResolver::USER_ID]);
         $this->assertSame([], $resolver->errors);
+        $this->assertCount(1, $resolver->notified);
+        $this->assertFalse($resolver->notified[0][3], "A token refused for one request is still used.");
 
     }//end testRecordsForbiddenWithoutDisabling()
 
@@ -352,6 +381,7 @@ class OwnerTokenResolverTest extends TestCase
         $this->assertFalse($resolver->recordGitHubError("installation-token", 401, "Bad credentials"));
         $this->assertSame([], $resolver->errors);
         $this->assertSame([], $resolver->warnings);
+        $this->assertSame([], $resolver->notified);
 
     }//end testIgnoresUnrelatedErrors()
 
