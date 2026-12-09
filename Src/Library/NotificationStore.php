@@ -111,17 +111,23 @@ class NotificationStore
             $stmt->close();
 
             if ($existing !== null) {
+                // Still unread when updated: one read in the meantime is left alone, and a new one is added.
                 $sequence = (int) $existing['Sequence'];
-                $stmt     = $mysqli->prepare("UPDATE {$table} SET Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?");
+                $stmt     = $mysqli->prepare("UPDATE {$table} SET Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ? AND IsRead = FALSE");
                 $stmt->bind_param('ssi', $message, $url, $sequence);
-                $this->run($stmt)->close();
-                return;
+                $updated = $this->run($stmt)->affected_rows;
+                $stmt->close();
+                if ($updated > 0) {
+                    return;
+                }
             }
 
             $names        = '`'.implode('`, `', array_keys($columns)).'`';
             $placeholders = implode(', ', array_fill(0, count($columns), '?'));
+            $bindTypes    = implode('', array_column($columns, 0));
+            $bindValues   = array_column($columns, 1);
             $stmt         = $mysqli->prepare("INSERT INTO {$table} ({$names}) VALUES ({$placeholders})");
-            $stmt->bind_param(implode('', array_column($columns, 0)), ...array_column($columns, 1));
+            $stmt->bind_param($bindTypes, ...$bindValues);
             $this->run($stmt)->close();
         } finally {
             $mysqli->close();

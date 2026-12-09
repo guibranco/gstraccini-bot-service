@@ -95,9 +95,14 @@ class DependencyFailureCommentBuilder
     {
         $message = $this->notificationText($workflowName, $runUrl, $commitUrl, $headSha, $findings, true);
 
-        // The notifications table keeps a TEXT (64 KB): without the excerpts, the message still says what failed.
+        // The notifications table keeps a TEXT (64 KB): without the excerpts, the message still says what failed,
+        // and in the unlikely case it is still too long (many findings with long summaries), it is cut.
         if (strlen($message) > self::NOTIFICATION_MAX_BYTES) {
             $message = $this->notificationText($workflowName, $runUrl, $commitUrl, $headSha, $findings, false);
+        }
+
+        if (strlen($message) > self::NOTIFICATION_MAX_BYTES) {
+            $message = mb_strcut($message, 0, self::NOTIFICATION_MAX_BYTES - 4)."\n…";
         }
 
         return $message;

@@ -61,10 +61,7 @@ class DependencyProblemNotifier
                     PullRequestNotification::TYPE_DEPENDENCY_PROBLEM,
                     $title,
                     $message,
-                    (string) ($pullRequest->html_url ?? "https://github.com/{$owner}/{$repo}/pull/{$number}"),
-                    (int) ($pullRequest->id ?? 0),
-                    $number,
-                    (string) ($pullRequest->node_id ?? "")
+                    $pullRequest
                 )
             );
 

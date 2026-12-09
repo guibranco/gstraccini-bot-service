@@ -108,4 +108,23 @@ class DependencyFailureCommentBuilderTest extends TestCase
     }//end testAnExcerptTooLongIsLeftOut()
 
 
+    /**
+     * A message still too long without its excerpts (many findings with long summaries) is cut to fit.
+     *
+     * @return void
+     */
+    public function testAMessageTooLongIsCut(): void
+    {
+        $failure  = new DependencyFailure("npm", "ERESOLVE", DependencyFailure::KIND_INSTALL, str_repeat("é", 20000), ["x"]);
+        $findings = array_fill(0, 3, new WorkflowJobDependencyFailure("job", self::JOB_URL, null, $failure));
+
+        $message = (new DependencyFailureCommentBuilder())->notificationMessage("Build", self::RUN_URL, self::COMMIT_URL, self::SHA, $findings);
+
+        $this->assertLessThanOrEqual(60000, strlen($message));
+        $this->assertTrue(mb_check_encoding($message, "UTF-8"), "Cut on a character boundary.");
+        $this->assertStringEndsWith("…", $message);
+
+    }//end testAMessageTooLongIsCut()
+
+
 }//end class

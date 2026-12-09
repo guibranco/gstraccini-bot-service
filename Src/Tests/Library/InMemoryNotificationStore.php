@@ -12,7 +12,6 @@ use GuiBranco\GStracciniBot\Library\UserNotification;
  */
 class InMemoryNotificationStore extends NotificationStore
 {
-
     /**
      * The unread notifications, keyed by pull request node id, type and title.
      *
@@ -67,7 +66,7 @@ class InMemoryNotificationStore extends NotificationStore
     }//end upsertUnread()
 
 
-/**
+    /**
      * Keeps the user notification, replacing the unread one of the same user, type and title.
      *
      * @param UserNotification $notification The notification.
