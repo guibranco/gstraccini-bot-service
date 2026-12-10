@@ -96,8 +96,9 @@ function describeTrustedSender(string $login, ?string $addedAt, bool $builtIn): 
  */
 function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
 {
+    // UNIX_TIMESTAMP() is time zone independent, so the date is formatted as UTC whatever the session time zone.
     $stmt = $mysqli->prepare(
-        "SELECT Login AS login, DATE_FORMAT(CreatedAt, '%Y-%m-%dT%H:%i:%sZ') AS addedAt
+        "SELECT Login AS login, UNIX_TIMESTAMP(CreatedAt) AS addedAt
          FROM user_trusted_senders WHERE UserId = ? ORDER BY CreatedAt, Login"
     );
     $stmt->bind_param('i', $userId);
@@ -105,7 +106,10 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
     $result = $stmt->get_result();
     $rows = [];
     if ($result !== false) {
-        $rows = $result->fetch_all(MYSQLI_ASSOC);
+        foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
+            $rows[] = ['login' => $row['login'], 'addedAt' => gmdate('Y-m-d\TH:i:s\Z', (int) $row['addedAt'])];
+        }
+
         $result->close();
     }
 
@@ -122,12 +126,16 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
  * @param TrustedSenders $trustedSenders The trusted senders helper.
  * @param mixed          $login          The requested login.
  * @param string[]       $builtIn        The built-in senders.
- * @param string[]       $userAdded      The senders the user already added.
+ * @param string[]       $userAdded      The senders the user already added (built-in ones excluded).
  *
  * @return array{0: int, 1: string}|null The HTTP status and error, or null when the sender can be added.
  */
-function findTrustedSenderAddError(TrustedSenders $trustedSenders, mixed $login, array $builtIn, array $userAdded): ?array
-{
+function findTrustedSenderAddError(
+    TrustedSenders $trustedSenders,
+    mixed $login,
+    array $builtIn,
+    array $userAdded
+): ?array {
     if (is_string($login) === false || $trustedSenders->isValidLogin($login) === false) {
         return [400, 'login must be a valid GitHub login'];
     }
@@ -147,6 +155,31 @@ function findTrustedSenderAddError(TrustedSenders $trustedSenders, mixed $login,
     return null;
 
 }//end findTrustedSenderAddError()
+
+
+/**
+ * The senders the user added that are not built in: a sender that became built in later is neither listed
+ * twice nor counted against the user's limit.
+ *
+ * @param TrustedSenders $trustedSenders The trusted senders helper.
+ * @param mysqli         $mysqli         The connection.
+ * @param int            $userId         The signed-in user.
+ * @param string[]       $builtIn        The built-in senders.
+ *
+ * @return array<int, array{login: string, addedAt: string}>
+ */
+function fetchUserOnlyTrustedSenders(TrustedSenders $trustedSenders, mysqli $mysqli, int $userId, array $builtIn): array
+{
+    $rows = [];
+    foreach (fetchUserTrustedSenders($mysqli, $userId) as $row) {
+        if ($trustedSenders->contains($row['login'], $builtIn) === false) {
+            $rows[] = $row;
+        }
+    }
+
+    return $rows;
+
+}//end fetchUserOnlyTrustedSenders()
 
 
 $path = (parse_url(($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?? '');
@@ -172,7 +205,7 @@ try {
             $senders[] = describeTrustedSender($login, null, true);
         }
 
-        foreach (fetchUserTrustedSenders($mysqli, $userIdInt) as $row) {
+        foreach (fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn) as $row) {
             $senders[] = describeTrustedSender($row['login'], $row['addedAt'], false);
         }
 
@@ -187,7 +220,7 @@ try {
             $login = ltrim(trim($login), '@');
         }
 
-        $userAdded = array_column(fetchUserTrustedSenders($mysqli, $userIdInt), 'login');
+        $userAdded = array_column(fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn), 'login');
         $error = findTrustedSenderAddError($trustedSenders, $login, $builtIn, $userAdded);
         if ($error !== null) {
             respondTrustedSenders($mysqli, $error[0], ['error' => $error[1]]);
@@ -197,7 +230,14 @@ try {
         $stmt = $mysqli->prepare('INSERT IGNORE INTO user_trusted_senders (UserId, Login) VALUES (?, ?)');
         $stmt->bind_param('is', $userIdInt, $login);
         $stmt->execute();
+        $inserted = $stmt->affected_rows;
         $stmt->close();
+
+        if ($inserted < 1) {
+            // Added by a concurrent request since the duplicate check.
+            respondTrustedSenders($mysqli, 409, ['error' => 'This sender is already trusted']);
+            exit;
+        }
 
         respondTrustedSenders($mysqli, 201, describeTrustedSender($login, gmdate('Y-m-d\TH:i:s\Z'), false));
         exit;

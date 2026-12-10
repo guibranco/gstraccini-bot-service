@@ -17,8 +17,8 @@ use Exception;
  *   user is mapped to in `user_installations`.
  *
  * A user-added sender gets the owner's approval only when the owner token is the
- * installation user's own stored token, never the service-wide fallback secret, so
- * a list someone else controls can't make the bot owner's account approve.
+ * stored token of a user who trusted that sender, never another user's token nor the
+ * service-wide fallback secret, so nobody's account approves for a list it doesn't own.
  */
 class TrustedSenders
 {
@@ -31,7 +31,8 @@ class TrustedSenders
      * A GitHub login: up to 39 letters, digits or single hyphens, not starting or
      * ending with a hyphen, optionally followed by `[bot]` for a GitHub App.
      */
-    private const LOGIN_PATTERN = '/^(?=.{1,39}(?:\[bot\])?$)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(?:\[bot\])?$/';
+    private const LOGIN_PATTERN =
+        '/^(?=.{1,39}(?:\[bot\])?$)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(?:\[bot\])?$/';
 
 
     /**
@@ -49,7 +50,7 @@ class TrustedSenders
 
 
     /**
-     * The built-in senders, trusted for everyone (the auto review submitters of the config).
+     * The built-in senders, trusted for everyone: the auto review and auto merge submitters of the config.
      *
      * @param object $config The bot configuration.
      *
@@ -57,7 +58,10 @@ class TrustedSenders
      */
     public function builtIn(object $config): array
     {
-        return array_values(($config->pullRequests->autoReviewSubmitters ?? []));
+        $review = ($config->pullRequests->autoReviewSubmitters ?? []);
+        $merge = ($config->pullRequests->autoMergeSubmitters ?? []);
+
+        return array_values(array_unique(array_merge($review, $merge)));
 
     }//end builtIn()
 
@@ -84,53 +88,64 @@ class TrustedSenders
 
 
     /**
-     * Whether a user of the installation added the sender to their trusted senders.
+     * Finds the users of the installation who added the sender to their trusted senders.
      *
      * @param int    $installationId The installation the pull request belongs to.
      * @param string $sender         The login of the pull request sender.
      *
-     * @return boolean False when no user did, or when the list can't be read.
+     * @return TrustedSenderMatch Not trusted when no user did, or when the list can't be read.
      */
-    public function isTrustedOnInstallation(int $installationId, string $sender): bool
+    public function findOnInstallation(int $installationId, string $sender): TrustedSenderMatch
     {
         global $logStream;
 
         if ($installationId <= 0 || $this->isValidLogin($sender) === false) {
-            return false;
+            return new TrustedSenderMatch(false, []);
         }
 
         try {
-            return $this->readTrustedOnInstallation($installationId, $sender);
+            $trustedBy = $this->readTrustedBy($installationId, $sender);
         } catch (Exception $exception) {
             // Trust is never granted when the list can't be read.
             $context = [];
             $context["installationId"] = $installationId;
             $context["sender"] = $sender;
             $context["error"] = $exception->getMessage();
-            $logStream?->error("Unable to read the trusted senders of installation #{installationId} for {sender}: {error}", $context, "trusted_senders");
-            return false;
+            $logStream?->error(
+                "Unable to read the trusted senders of installation #{installationId} for {sender}: {error}",
+                $context,
+                "trusted_senders"
+            );
+            return new TrustedSenderMatch(false, []);
         }
 
-    }//end isTrustedOnInstallation()
+        if ($trustedBy === null) {
+            return new TrustedSenderMatch(false, []);
+        }
+
+        return new TrustedSenderMatch(true, $trustedBy);
+
+    }//end findOnInstallation()
 
 
     /**
-     * Looks the sender up in the trusted senders of the installation's active users.
+     * Reads the logins of the installation's active users who trusted the sender.
      *
      * @param int    $installationId The installation.
      * @param string $sender         The sender's login.
      *
-     * @return boolean
+     * @return string[]|null The logins (a user without a known login is left out), or null when no user did.
      *
      * @throws DatabaseException When the database can't be read.
      */
-    protected function readTrustedOnInstallation(int $installationId, string $sender): bool
+    protected function readTrustedBy(int $installationId, string $sender): ?array
     {
-        $sql = "SELECT 1
+        $sql = "SELECT gu.Login AS login
                 FROM user_installations uins
                 INNER JOIN user_trusted_senders uts ON uts.UserId = uins.UserId
-                WHERE uins.InstallationId = ? AND uins.RemovedAt IS NULL AND uts.Login = ?
-                LIMIT 1";
+                LEFT JOIN github_users gu
+                    ON gu.Sequence = (SELECT MAX(Sequence) FROM github_users WHERE UserId = uins.UserId)
+                WHERE uins.InstallationId = ? AND uins.RemovedAt IS NULL AND uts.Login = ?";
 
         $mysqli = connectToDatabase();
         $stmt = $mysqli->prepare($sql);
@@ -143,14 +158,18 @@ class TrustedSenders
         }
 
         $result = $stmt->get_result();
-        $found = ($result->fetch_row() !== null);
+        $rows = $result->fetch_all(MYSQLI_ASSOC);
         $result->close();
         $stmt->close();
         $mysqli->close();
 
-        return $found;
+        if (count($rows) === 0) {
+            return null;
+        }
 
-    }//end readTrustedOnInstallation()
+        return array_values(array_filter(array_column($rows, "login")));
+
+    }//end readTrustedBy()
 
 
 }//end class

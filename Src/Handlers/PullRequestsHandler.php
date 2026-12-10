@@ -24,6 +24,7 @@ use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\ReviewEffortEstimator;
 use GuiBranco\GStracciniBot\Library\ReviewEffortLevels;
 use GuiBranco\GStracciniBot\Library\ReviewEffortReportBuilder;
+use GuiBranco\GStracciniBot\Library\TrustedSenderMatch;
 use GuiBranco\GStracciniBot\Library\TrustedSenders;
 use GuiBranco\GStracciniBot\Library\VersionBumpAnalyzer;
 use GuiBranco\GStracciniBot\Library\VersionBumpCommentBuilder;
@@ -468,11 +469,14 @@ class PullRequestsHandler implements IHandler
         $botReviewed = in_array($botLogin, $reviewsLogins, true);
         $invokerReviewed = (count(array_intersect($reviewsLogins, $collaboratorsLogins)) > 0);
         $builtInReview = in_array($pullRequest->Sender, $config->pullRequests->autoReviewSubmitters, true);
-        $userTrusted = (($metadata["userTrustedSender"] ?? false) === true);
+        $trustedMatch = ($metadata["trustedSender"] ?? new TrustedSenderMatch(false, []));
+        $userTrusted = $trustedMatch->trusted;
         $autoReview = ($builtInReview || $userTrusted);
-        // A user-trusted sender gets the owner's approval only with the installation user's own token,
-        // never with the service-wide fallback secret.
-        $ownerMayApprove = ($builtInReview || ($userTrusted && ($metadata["ownerSource"] ?? null) === OwnerCredentials::SOURCE_DATABASE));
+        // A user-trusted sender gets the owner's approval only with the stored token of a user who trusted it,
+        // never with another user's token nor with the service-wide fallback secret.
+        $ownerTokenStored = (($metadata["ownerSource"] ?? null) === OwnerCredentials::SOURCE_DATABASE);
+        $ownerTrusted = ($ownerTokenStored && $trustedMatch->isTrustedBy(($metadata["ownerLogin"] ?? null)));
+        $ownerMayApprove = ($builtInReview || $ownerTrusted);
         $reviewState = [];
         $reviewState["collaborators"] = implode(", ", $collaboratorsLogins);
         $reviewState["reviewers"] = implode(", ", array_unique($reviewsLogins));
@@ -502,7 +506,7 @@ class PullRequestsHandler implements IHandler
         if ($autoReview === true && $iAmTheOwner === true && $ownerMayApprove === true) {
             $bodyMsg = "Automatically approved by {$metadata["botNameMarkdown"]}";
             $response = doRequestGitHub($metadata["userToken"], $metadata["reviewsUrl"], ["event" => "APPROVE", "body" => $bodyMsg], "POST");
-            $ownerApproved = true;
+            $ownerApproved = ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300);
             $this->trace('info', 'PR {repo}#{pr}: auto-approved as owner for submitter {sender} (HTTP {status})', ["sender" => $pullRequest->Sender, "status" => $response->getStatusCode()]);
         }
 
@@ -1107,29 +1111,30 @@ class PullRequestsHandler implements IHandler
     }
 
     /**
-     * Whether a user of the pull request's installation added its sender to their trusted senders.
+     * Finds the users of the pull request's installation who added its sender to their trusted senders.
      * The built-in senders of the config are not looked up: they are trusted for everyone.
      *
      * @param object $pullRequest The pull request item being processed.
      * @param object $config      The bot configuration.
      *
-     * @return boolean
+     * @return TrustedSenderMatch
      */
-    private function isUserTrustedSender($pullRequest, $config): bool
+    private function findTrustedSender($pullRequest, $config): TrustedSenderMatch
     {
         $sender = (string) $pullRequest->Sender;
         if ($this->trustedSenders->contains($sender, $this->trustedSenders->builtIn($config)) === true) {
-            return false;
+            return new TrustedSenderMatch(false, []);
         }
 
-        $trusted = $this->trustedSenders->isTrustedOnInstallation((int) $pullRequest->InstallationId, $sender);
-        if ($trusted === true) {
-            $this->trace('info', 'PR {repo}#{pr}: sender {sender} is a trusted sender of the installation', ["sender" => $sender]);
+        $match = $this->trustedSenders->findOnInstallation((int) $pullRequest->InstallationId, $sender);
+        if ($match->trusted === true) {
+            $context = ["sender" => $sender, "trusted_by" => implode(", ", $match->trustedBy)];
+            $this->trace('info', 'PR {repo}#{pr}: sender {sender} is a trusted sender of {trusted_by}', $context);
         }
 
-        return $trusted;
+        return $match;
 
-    }//end isUserTrustedSender()
+    }//end findTrustedSender()
 
 
     /**
@@ -1157,7 +1162,7 @@ class PullRequestsHandler implements IHandler
             "userToken" => $owner?->token,
             "ownerLogin" => $owner?->login,
             "ownerSource" => $owner?->source,
-            "userTrustedSender" => $this->isUserTrustedSender($pullRequest, $config),
+            "trustedSender" => $this->findTrustedSender($pullRequest, $config),
             "mergeComment" => "@depfu merge",
             "commentsUrl" => $repoPrefix . ISSUES . $pullRequest->Number . "/comments",
             "pullRequestUrl" => $repoPrefix . PULLS . $pullRequest->Number,
@@ -2151,7 +2156,8 @@ class PullRequestsHandler implements IHandler
     {
         global $logStream;
 
-        $isSenderAutoMerge = (in_array($pullRequest->Sender, $config->pullRequests->autoMergeSubmitters) || ($metadata["userTrustedSender"] ?? false) === true);
+        $userTrusted = (($metadata["trustedSender"] ?? null)?->trusted === true);
+        $isSenderAutoMerge = (in_array($pullRequest->Sender, $config->pullRequests->autoMergeSubmitters) || $userTrusted);
         if ($pullRequestUpdated->auto_merge !== null || $isSenderAutoMerge === false) {
             $skipped = [];
             $skipped["already_enabled"] = ($pullRequestUpdated->auto_merge !== null);

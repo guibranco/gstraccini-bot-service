@@ -840,6 +840,9 @@ paths:
                   $ref: '#/components/schemas/TrustedSender'
     post:
       summary: Add a trusted pull request sender
+      description: >-
+        Adds a GitHub login (a user, or a GitHub App ending with [bot]) to the signed-in user's trusted senders.
+        Each user can add up to 50 senders; built-in senders can't be added.
       operationId: addTrustedSender
       tags:
         - Account
@@ -877,6 +880,9 @@ paths:
   /trusted-senders/{login}:
     delete:
       summary: Remove a trusted pull request sender
+      description: >-
+        Removes a sender the signed-in user added. Built-in senders can't be removed. Pull requests that already
+        have auto-merge enabled keep it.
       operationId: removeTrustedSender
       tags:
         - Account
