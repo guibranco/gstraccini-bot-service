@@ -23,10 +23,13 @@ Decision:
   get a log excerpt (`WorkflowLogExcerpt`) from a few lines before the first
   `##[error]` to the last one, or the end of the step's log when it printed
   none, at most 40 lines (the start and the end, so the last error stays)
-  of at most 500 characters; the others are listed by name. A job whose log
-  is gone, or whose step printed nothing, says so. The comment stays under
-  60,000 characters (GitHub refuses one over 65,536): an excerpt that doesn't
-  fit is left out, its job still named.
+  of at most 500 characters; the others are linked after them. A job whose
+  log is gone, or whose step printed nothing, says so. The whole comment
+  stays under 60,000 characters (GitHub refuses one over 65,536): names are
+  cut at 200 characters, the links get up to 20,000, and the excerpts share
+  what is left, an excerpt that doesn't fit being left out with its job
+  still named. Links that don't fit are counted and pointed to the run's
+  page, which lists every job.
 - Posting log excerpts is deliberate: they reach the same people who can read
   the job log (repository read access), and GitHub masks registered secrets
   before serving it. The comment does outlive the log's retention.
