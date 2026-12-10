@@ -113,6 +113,24 @@ class GitHubAccountLookupTest extends TestCase
 
 
     /**
+     * Adding a sender looks the login up afresh: a cached account may since have renamed and its login been claimed.
+     *
+     * @return void
+     */
+    public function testFreshLookupBypassesTheCache(): void
+    {
+        $lookup = new InMemoryGitHubAccountLookup();
+        $lookup->cache['gstraccini:github-account:renovate[bot]'] = new GitHubAccount(1, 'renovate[bot]', 'User');
+        $lookup->answers[self::RENOVATE_URL] = [200, '{"login":"renovate[bot]","id":29139614,"type":"Bot"}'];
+
+        $this->assertSame(1, $lookup->find('renovate[bot]')->accountId);
+        $this->assertSame(29139614, $lookup->findFresh('renovate[bot]')->accountId);
+        $this->assertCount(1, $lookup->requested);
+
+    }//end testFreshLookupBypassesTheCache()
+
+
+    /**
      * An unknown login is not an error.
      *
      * @return void

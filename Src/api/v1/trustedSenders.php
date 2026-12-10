@@ -73,16 +73,16 @@ function loadBuiltInTrustedSenders(TrustedSenders $trustedSenders, string $worke
 /**
  * Looks a login up, telling "no such account" apart from GitHub being unreachable.
  *
- * @param GitHubAccountLookup $lookup The lookup.
- * @param string              $login  The login.
+ * @param callable $lookup Looks the login up: GitHubAccountLookup::find (display) or findFresh (adding).
+ * @param string   $login  The login.
  *
  * @return GitHubAccount|null|false The account, null when GitHub has none, false when GitHub can't be reached.
  */
-function lookUpTrustedSender(GitHubAccountLookup $lookup, string $login): GitHubAccount|null|false
+function lookUpTrustedSender(callable $lookup, string $login): GitHubAccount|null|false
 {
     try {
-        return $lookup->find($login);
-    } catch (\RuntimeException $e) {
+        return $lookup($login);
+    } catch (\Throwable $e) {
         return false;
     }
 
@@ -155,49 +155,6 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
     return $rows;
 
 }//end fetchUserTrustedSenders()
-
-
-/**
- * Fills in the account id of a sender added before senders were matched by id. A login GitHub no longer knows,
- * or one that can't be added any more (the user themself, an organization), keeps no id and is never trusted.
- *
- * @param mysqli              $mysqli         The connection.
- * @param TrustedSenders      $trustedSenders The trusted senders helper.
- * @param GitHubAccountLookup $lookup         The lookup.
- * @param int                 $userId         The signed-in user.
- * @param array               $row            The sender's row (login, id, addedAt).
- *
- * @return array The row, with its id (and its login as GitHub spells it) when it was filled in.
- */
-function fillTrustedSenderId(
-    mysqli $mysqli,
-    TrustedSenders $trustedSenders,
-    GitHubAccountLookup $lookup,
-    int $userId,
-    array $row
-): array {
-    $account = lookUpTrustedSender($lookup, $row['login']);
-    if (($account instanceof GitHubAccount) === false || $trustedSenders->rejectionFor($account, $userId) !== null) {
-        return $row;
-    }
-
-    $stmt = $mysqli->prepare(
-        'UPDATE IGNORE user_trusted_senders SET SenderId = ?, Login = ?
-         WHERE UserId = ? AND Login = ? AND SenderId IS NULL'
-    );
-    $stmt->bind_param('isis', $account->accountId, $account->login, $userId, $row['login']);
-    $stmt->execute();
-    $updated = $stmt->affected_rows;
-    $stmt->close();
-
-    if ($updated > 0) {
-        $row['id'] = $account->accountId;
-        $row['login'] = $account->login;
-    }
-
-    return $row;
-
-}//end fillTrustedSenderId()
 
 
 /**
@@ -296,7 +253,7 @@ try {
     if ($method === 'GET' && $loginInPath === null) {
         $senders = [];
         foreach ($builtIn as $login) {
-            $account = lookUpTrustedSender($lookup, $login);
+            $account = lookUpTrustedSender([$lookup, 'find'], $login);
             $accountId = null;
             if ($account instanceof GitHubAccount) {
                 $accountId = $account->accountId;
@@ -305,11 +262,9 @@ try {
             $senders[] = describeTrustedSender($login, $accountId, null, true);
         }
 
+        // A sender added before senders were matched by account id has no id: it is listed, never trusted, and can be
+        // removed and added again. Its id is not filled in from its login, which may since belong to another account.
         foreach (fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn) as $row) {
-            if ($row['id'] === null) {
-                $row = fillTrustedSenderId($mysqli, $trustedSenders, $lookup, $userIdInt, $row);
-            }
-
             $senders[] = describeTrustedSender($row['login'], $row['id'], $row['addedAt'], false);
         }
 
@@ -334,7 +289,8 @@ try {
             exit;
         }
 
-        $account = lookUpTrustedSender($lookup, $login);
+        // Always looked up afresh: the id stored is the one that owns the login now.
+        $account = lookUpTrustedSender([$lookup, 'findFresh'], $login);
         $userAdded = fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn);
         $error = findTrustedSenderAccountError($trustedSenders, $account, $userIdInt, $builtIn, $userAdded);
         if ($error !== null) {
@@ -342,8 +298,11 @@ try {
             exit;
         }
 
+        // bind_param binds by reference, which readonly properties can't be: copy them first.
+        $senderId = $account->accountId;
+        $senderLogin = $account->login;
         $stmt = $mysqli->prepare('INSERT IGNORE INTO user_trusted_senders (UserId, SenderId, Login) VALUES (?, ?, ?)');
-        $stmt->bind_param('iis', $userIdInt, $account->accountId, $account->login);
+        $stmt->bind_param('iis', $userIdInt, $senderId, $senderLogin);
         $stmt->execute();
         $inserted = $stmt->affected_rows;
         $stmt->close();
@@ -354,7 +313,7 @@ try {
             exit;
         }
 
-        $added = describeTrustedSender($account->login, $account->accountId, gmdate('Y-m-d\TH:i:s\Z'), false);
+        $added = describeTrustedSender($senderLogin, $senderId, gmdate('Y-m-d\TH:i:s\Z'), false);
         respondTrustedSenders($mysqli, 201, $added);
         exit;
     }

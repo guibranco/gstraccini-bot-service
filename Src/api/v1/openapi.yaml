@@ -1742,7 +1742,9 @@ components:
         id:
           type: integer
           nullable: true
-          description: The GitHub account id the bot matches; null when it couldn't be looked up
+          description: >-
+            The GitHub account id the bot matches. Null for a sender added before senders were matched by id:
+            it is never trusted and has to be removed and added again.
           example: 29139614
         avatarUrl:
           type: string
