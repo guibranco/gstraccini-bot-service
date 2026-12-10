@@ -41,11 +41,12 @@ function respondTrustedSenders(mysqli $mysqli, int $statusCode, mixed $payload):
 /**
  * The built-in senders, from the service configuration.
  *
- * @param string $workerDir The worker directory.
+ * @param TrustedSenders $trustedSenders The trusted senders helper.
+ * @param string         $workerDir      The worker directory.
  *
  * @return string[]
  */
-function loadBuiltInTrustedSenders(string $workerDir): array
+function loadBuiltInTrustedSenders(TrustedSenders $trustedSenders, string $workerDir): array
 {
     $configFile = $workerDir.'/config/config.json';
     if (is_file($configFile) === false) {
@@ -57,7 +58,7 @@ function loadBuiltInTrustedSenders(string $workerDir): array
         return [];
     }
 
-    return TrustedSenders::builtIn($config);
+    return $trustedSenders->builtIn($config);
 
 }//end loadBuiltInTrustedSenders()
 
@@ -118,23 +119,24 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
 /**
  * Finds why a sender can't be added, from the requested login and the current lists.
  *
- * @param mixed    $login     The requested login.
- * @param string[] $builtIn   The built-in senders.
- * @param string[] $userAdded The senders the user already added.
+ * @param TrustedSenders $trustedSenders The trusted senders helper.
+ * @param mixed          $login          The requested login.
+ * @param string[]       $builtIn        The built-in senders.
+ * @param string[]       $userAdded      The senders the user already added.
  *
  * @return array{0: int, 1: string}|null The HTTP status and error, or null when the sender can be added.
  */
-function findTrustedSenderAddError(mixed $login, array $builtIn, array $userAdded): ?array
+function findTrustedSenderAddError(TrustedSenders $trustedSenders, mixed $login, array $builtIn, array $userAdded): ?array
 {
-    if (is_string($login) === false || TrustedSenders::isValidLogin($login) === false) {
+    if (is_string($login) === false || $trustedSenders->isValidLogin($login) === false) {
         return [400, 'login must be a valid GitHub login'];
     }
 
-    if (TrustedSenders::contains($login, $builtIn) === true) {
+    if ($trustedSenders->contains($login, $builtIn) === true) {
         return [409, 'This sender is already trusted by default'];
     }
 
-    if (TrustedSenders::contains($login, $userAdded) === true) {
+    if ($trustedSenders->contains($login, $userAdded) === true) {
         return [409, 'This sender is already trusted'];
     }
 
@@ -160,7 +162,8 @@ if (isset($matches[1]) === true && $matches[1] !== '') {
 }
 
 $method = ($_SERVER['REQUEST_METHOD'] ?? 'GET');
-$builtIn = loadBuiltInTrustedSenders($workerDir);
+$trustedSenders = new TrustedSenders();
+$builtIn = loadBuiltInTrustedSenders($trustedSenders, $workerDir);
 
 try {
     if ($method === 'GET' && $loginInPath === null) {
@@ -185,7 +188,7 @@ try {
         }
 
         $userAdded = array_column(fetchUserTrustedSenders($mysqli, $userIdInt), 'login');
-        $error = findTrustedSenderAddError($login, $builtIn, $userAdded);
+        $error = findTrustedSenderAddError($trustedSenders, $login, $builtIn, $userAdded);
         if ($error !== null) {
             respondTrustedSenders($mysqli, $error[0], ['error' => $error[1]]);
             exit;
@@ -201,7 +204,7 @@ try {
     }
 
     if ($method === 'DELETE' && $loginInPath !== null) {
-        if (TrustedSenders::contains($loginInPath, $builtIn) === true) {
+        if ($trustedSenders->contains($loginInPath, $builtIn) === true) {
             respondTrustedSenders($mysqli, 400, ['error' => 'Built-in trusted senders can\'t be removed']);
             exit;
         }

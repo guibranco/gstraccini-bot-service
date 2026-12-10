@@ -1118,7 +1118,7 @@ class PullRequestsHandler implements IHandler
     private function isUserTrustedSender($pullRequest, $config): bool
     {
         $sender = (string) $pullRequest->Sender;
-        if (TrustedSenders::contains($sender, TrustedSenders::builtIn($config)) === true) {
+        if ($this->trustedSenders->contains($sender, $this->trustedSenders->builtIn($config)) === true) {
             return false;
         }
 

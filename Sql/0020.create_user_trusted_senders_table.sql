@@ -1,3 +1,6 @@
+-- The live table is created by the webhooks repository's migrations (the shared database, see webhooks
+-- docs/adr/0002): this file must be mirrored there before the trusted senders feature is deployed.
+
 -- Trusted pull request senders: GitHub logins (users or bots) whose pull requests the bot automatically
 -- reviews and merges, once every check passes, on the repositories of the user's installations.
 --

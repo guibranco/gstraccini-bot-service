@@ -41,7 +41,7 @@ class TrustedSenders
      *
      * @return boolean
      */
-    public static function isValidLogin(string $login): bool
+    public function isValidLogin(string $login): bool
     {
         return preg_match(self::LOGIN_PATTERN, $login) === 1;
 
@@ -55,7 +55,7 @@ class TrustedSenders
      *
      * @return string[]
      */
-    public static function builtIn(object $config): array
+    public function builtIn(object $config): array
     {
         return array_values(($config->pullRequests->autoReviewSubmitters ?? []));
 
@@ -70,7 +70,7 @@ class TrustedSenders
      *
      * @return boolean
      */
-    public static function contains(string $login, array $logins): bool
+    public function contains(string $login, array $logins): bool
     {
         foreach ($logins as $candidate) {
             if (strcasecmp((string) $candidate, $login) === 0) {
@@ -95,7 +95,7 @@ class TrustedSenders
     {
         global $logStream;
 
-        if ($installationId <= 0 || self::isValidLogin($sender) === false) {
+        if ($installationId <= 0 || $this->isValidLogin($sender) === false) {
             return false;
         }
 

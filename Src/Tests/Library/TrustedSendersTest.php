@@ -49,7 +49,7 @@ class InMemoryTrustedSenders extends TrustedSenders
             throw new DatabaseException('Failed to connect to MySQL');
         }
 
-        return TrustedSenders::contains($sender, ($this->trusted[$installationId] ?? []));
+        return $this->contains($sender, ($this->trusted[$installationId] ?? []));
 
     }//end readTrustedOnInstallation()
 
@@ -116,7 +116,7 @@ class TrustedSendersTest extends TestCase
     #[DataProvider('validLogins')]
     public function testValidLogins(string $login): void
     {
-        $this->assertTrue(TrustedSenders::isValidLogin($login));
+        $this->assertTrue((new TrustedSenders())->isValidLogin($login));
 
     }//end testValidLogins()
 
@@ -131,7 +131,7 @@ class TrustedSendersTest extends TestCase
     #[DataProvider('invalidLogins')]
     public function testInvalidLogins(string $login): void
     {
-        $this->assertFalse(TrustedSenders::isValidLogin($login));
+        $this->assertFalse((new TrustedSenders())->isValidLogin($login));
 
     }//end testInvalidLogins()
 
@@ -141,14 +141,15 @@ class TrustedSendersTest extends TestCase
      *
      * @return void
      */
-    public function testBuiltInSendersAreTheAutoReviewSubmitters(): void
+    public function testBuiltInAreAutoReviewSubmitters(): void
     {
+        $senders = new TrustedSenders();
         $config = json_decode('{"pullRequests":{"autoReviewSubmitters":["dependabot[bot]","depfu[bot]"],"autoMergeSubmitters":["guibranco"]}}');
 
-        $this->assertSame(['dependabot[bot]', 'depfu[bot]'], TrustedSenders::builtIn($config));
-        $this->assertSame([], TrustedSenders::builtIn(json_decode('{}')));
+        $this->assertSame(['dependabot[bot]', 'depfu[bot]'], $senders->builtIn($config));
+        $this->assertSame([], $senders->builtIn(json_decode('{}')));
 
-    }//end testBuiltInSendersAreTheAutoReviewSubmitters()
+    }//end testBuiltInAreAutoReviewSubmitters()
 
 
     /**
@@ -158,9 +159,11 @@ class TrustedSendersTest extends TestCase
      */
     public function testContainsIgnoresCase(): void
     {
-        $this->assertTrue(TrustedSenders::contains('Dependabot[bot]', ['dependabot[bot]']));
-        $this->assertFalse(TrustedSenders::contains('depfu[bot]', ['dependabot[bot]']));
-        $this->assertFalse(TrustedSenders::contains('depfu[bot]', []));
+        $senders = new TrustedSenders();
+
+        $this->assertTrue($senders->contains('Dependabot[bot]', ['dependabot[bot]']));
+        $this->assertFalse($senders->contains('depfu[bot]', ['dependabot[bot]']));
+        $this->assertFalse($senders->contains('depfu[bot]', []));
 
     }//end testContainsIgnoresCase()
 
@@ -170,7 +173,7 @@ class TrustedSendersTest extends TestCase
      *
      * @return void
      */
-    public function testTrustedOnTheInstallationsWhoseUsersAddedTheSender(): void
+    public function testTrustedOnlyWhereAUserAddedIt(): void
     {
         $senders = new InMemoryTrustedSenders();
         $senders->trusted = [10 => ['renovate[bot]']];
@@ -179,7 +182,7 @@ class TrustedSendersTest extends TestCase
         $this->assertFalse($senders->isTrustedOnInstallation(11, 'renovate[bot]'));
         $this->assertFalse($senders->isTrustedOnInstallation(10, 'someone'));
 
-    }//end testTrustedOnTheInstallationsWhoseUsersAddedTheSender()
+    }//end testTrustedOnlyWhereAUserAddedIt()
 
 
     /**
@@ -187,7 +190,7 @@ class TrustedSendersTest extends TestCase
      *
      * @return void
      */
-    public function testNoLookupForAnInvalidSenderOrInstallation(): void
+    public function testNoLookupForInvalidInput(): void
     {
         $senders = new InMemoryTrustedSenders();
 
@@ -195,7 +198,7 @@ class TrustedSendersTest extends TestCase
         $this->assertFalse($senders->isTrustedOnInstallation(0, 'renovate[bot]'));
         $this->assertSame([], $senders->lookups);
 
-    }//end testNoLookupForAnInvalidSenderOrInstallation()
+    }//end testNoLookupForInvalidInput()
 
 
     /**
