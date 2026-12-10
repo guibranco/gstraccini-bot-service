@@ -8,7 +8,8 @@ namespace GuiBranco\GStracciniBot\Library;
  * the comment explains it and a "📦 Dependency problem" notification is logged
  * for each pull request, which the website/portal shows. Otherwise the comment
  * lists the failed jobs with the lines of their logs that show why, and no
- * notification is logged. Both kinds share the workflow's comment.
+ * notification is logged: the workflow's unread "📦 Dependency problem" notification, if
+ * an earlier failure logged one, is withdrawn. Both kinds share the workflow's comment.
  *
  * A run on a commit that is no longer the pull request's head is still
  * reported when the workflow hasn't run on the new head: a merge of the base
@@ -157,9 +158,11 @@ class DependencyFailureReporter
 
     /**
      * Logs the website/portal notification of a comment, if it has one: only a dependency problem
-     * does, any other failure being the pull request's own business.
+     * does, any other failure being the pull request's own business, so the workflow's earlier
+     * dependency notification is then withdrawn.
      *
-     * @param array|null $notification   The comment's notification: its title and message.
+     * @param array      $notification   The comment's notification: its title and, for a dependency
+     *                                   problem, its message (null for any other failure).
      * @param string     $owner          The repository's owner.
      * @param string     $repo           The repository's name.
      * @param int|null   $installationId The GitHub App installation; without it, nothing is logged.
@@ -168,18 +171,22 @@ class DependencyFailureReporter
      * @return bool Whether a notification was logged.
      */
     private function notify(
-        ?array $notification,
+        array $notification,
         string $owner,
         string $repo,
         ?int $installationId,
         object $pullRequest
     ): bool {
-        if ($notification === null || $installationId === null) {
+        if ($installationId === null) {
             return false;
         }
 
         $title   = $notification["title"];
         $message = $notification["message"];
+        if ($message === null) {
+            $this->notifier->withdraw($owner, $repo, $pullRequest, $title);
+            return false;
+        }
 
         return $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $title, $message);
 
@@ -194,7 +201,7 @@ class DependencyFailureReporter
      * @param string                $owner      The repository's owner.
      * @param string                $repo       The repository's name.
      *
-     * @return array{kind: string, body: string, notification: ?array{title: string, message: string}}|null
+     * @return array{kind: string, body: string, notification: array{title: string, message: ?string}}|null
      *               Null when no job failed (cancelled or skipped only).
      */
     private function comment(object $run, WorkflowRunInspection $inspection, string $owner, string $repo): ?array
@@ -226,7 +233,10 @@ class DependencyFailureReporter
         return [
             "kind"         => self::KIND_FAILURE,
             "body"         => $this->builder->buildFailure($workflowId, $name, $runUrl, $headSha, $failedJobs),
-            "notification" => null,
+            "notification" => [
+                "title"   => $this->builder->notificationTitle($name),
+                "message" => null,
+            ],
         ];
 
     }//end comment()

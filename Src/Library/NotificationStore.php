@@ -50,6 +50,36 @@ class NotificationStore
 
 
     /**
+     * Removes the unread notification of a pull request with a given type and title: the problem it
+     * reported no longer holds. A read one is left alone, like a pull request's closing does.
+     *
+     * @param string $pullRequestNodeId The pull request's node id.
+     * @param string $type              The notification type.
+     * @param string $title             The notification title.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be written.
+     */
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    {
+        $table  = self::TABLE;
+        $title  = mb_substr($title, 0, 255);
+        $mysqli = connectToDatabase();
+
+        try {
+            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE";
+            $stmt = $mysqli->prepare($sql);
+            $stmt->bind_param('sss', $pullRequestNodeId, $type, $title);
+            $this->run($stmt)->close();
+        } finally {
+            $mysqli->close();
+        }
+
+    }//end deleteUnread()
+
+
+    /**
      * Adds a user notification or, when the user already has an unread one of the same type and
      * title, updates it instead (new message and link, moved to the top of the list), so a token
      * that keeps failing doesn't pile up notifications.

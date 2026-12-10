@@ -15,11 +15,21 @@ Decision:
   problem (`DependencyFailure::KIND_FRAMEWORK`): the CSharpier linter
   action's error-mode report, `NETSDK1138` treated as an error, and
   `NETSDK1045`. The comment advises retargeting instead of updating packages.
+  From the linter's lines only the project path, the framework and the
+  end-of-support date are kept: the rest is the job's own output.
 - When no dependency problem is recognised, the open pull requests still get
   a comment, "❌ Workflow failed" (`DependencyFailureCommentBuilder::buildFailure`):
-  each failed job and step, with a log excerpt (`WorkflowLogExcerpt`) from a
-  few lines before the first `##[error]` to the last one, or the end of the
-  step's log when it printed none; a job whose log is gone is still listed.
+  every failed or timed out job and step is named and linked. The first five
+  get a log excerpt (`WorkflowLogExcerpt`) from a few lines before the first
+  `##[error]` to the last one, or the end of the step's log when it printed
+  none, at most 40 lines (the start and the end, so the last error stays)
+  of at most 500 characters; the others are listed by name. A job whose log
+  is gone, or whose step printed nothing, says so. The comment stays under
+  60,000 characters (GitHub refuses one over 65,536): an excerpt that doesn't
+  fit is left out, its job still named.
+- Posting log excerpts is deliberate: they reach the same people who can read
+  the job log (repository read access), and GitHub masks registered secrets
+  before serving it. The comment does outlive the log's retention.
 - Both kinds share the workflow's comment and its marker
   (`<!-- gstraccini-bot:dependency-failure:{workflowId} -->`), so a pull
   request has at most one bot comment per workflow, showing its latest
@@ -27,6 +37,9 @@ Decision:
   comments are found again.
 - Only a dependency problem logs a "📦 Dependency problem" notification for
   the website/portal; any other failure is the pull request's own business.
+  When a later failure of the same workflow is not a dependency problem, the
+  workflow's unread notification is withdrawn (`NotificationStore::deleteUnread`),
+  so the portal doesn't keep a problem the comment no longer shows.
 
 Consequences:
 

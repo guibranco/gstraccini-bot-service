@@ -13,6 +13,12 @@ class WorkflowLogExcerpt
     /** Most lines kept in an excerpt. */
     private const LIMIT = 40;
 
+    /** Lines kept from the start of an excerpt that is cut; the rest of LIMIT is kept from its end. */
+    private const HEAD_LINES = 10;
+
+    /** Longest line kept whole: a minified file or a long JSON payload is cut. */
+    private const MAX_LINE_LENGTH = 500;
+
     /** Lines kept before the first error. */
     private const LINES_BEFORE_ERROR = 15;
 
@@ -38,7 +44,12 @@ class WorkflowLogExcerpt
         foreach ($lines as $line) {
             $line    = preg_replace('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/', '', $line);
             $line    = preg_replace('/\x1B\[[0-9;]*[A-Za-z]/', '', $line);
-            $clean[] = rtrim($line);
+            $line    = rtrim($line);
+            if (mb_strlen($line) > self::MAX_LINE_LENGTH) {
+                $line = mb_substr($line, 0, self::MAX_LINE_LENGTH)."…";
+            }
+
+            $clean[] = $line;
         }
 
         return $clean;
@@ -125,7 +136,7 @@ class WorkflowLogExcerpt
 
 
     /**
-     * Drops the blank lines at both ends.
+     * Drops the blank lines at both ends, slicing the array once.
      *
      * @param string[] $lines The lines.
      *
@@ -133,21 +144,25 @@ class WorkflowLogExcerpt
      */
     private function trimBlankLines(array $lines): array
     {
-        while (empty($lines) === false && trim(reset($lines)) === "") {
-            array_shift($lines);
+        $lines = array_values($lines);
+        $first = 0;
+        $last  = (count($lines) - 1);
+        while ($first <= $last && trim($lines[$first]) === "") {
+            $first++;
         }
 
-        while (empty($lines) === false && trim(end($lines)) === "") {
-            array_pop($lines);
+        while ($last >= $first && trim($lines[$last]) === "") {
+            $last--;
         }
 
-        return array_values($lines);
+        return array_slice($lines, $first, ($last - $first + 1));
 
     }//end trimBlankLines()
 
 
     /**
-     * Keeps at most LIMIT lines, saying how many were left out.
+     * Keeps at most LIMIT lines: the first HEAD_LINES and the last ones, so the error that ends
+     * the excerpt stays, saying how many were left out between them.
      *
      * @param string[] $lines The lines.
      *
@@ -159,10 +174,11 @@ class WorkflowLogExcerpt
             return $lines;
         }
 
-        $kept   = array_slice($lines, 0, self::LIMIT);
-        $kept[] = sprintf("… %d more line(s)", (count($lines) - self::LIMIT));
+        $tail = (self::LIMIT - self::HEAD_LINES);
+        $head = array_slice($lines, 0, self::HEAD_LINES);
+        $left = (count($lines) - self::LIMIT);
 
-        return $kept;
+        return array_merge($head, [sprintf("… %d more line(s)", $left)], array_slice($lines, -$tail));
 
     }//end limit()
 

@@ -15,6 +15,12 @@ class WorkflowRunFailureInspector
     /** Most failed jobs whose log is downloaded for one run: a matrix can fail dozens of times the same way. */
     private const MAX_JOBS = 5;
 
+    /** Job conclusions that count as failed: a job that ran past its timeout failed too. */
+    private const FAILED_CONCLUSIONS = [
+        "failure",
+        "timed_out",
+    ];
+
     /** Jobs asked for per page, the most GitHub returns. */
     private const JOBS_PER_PAGE = 100;
 
@@ -84,7 +90,7 @@ class WorkflowRunFailureInspector
     {
         $dependencyFailures = [];
         $failedJobs         = [];
-        foreach ($this->failedJobs($token, $repoPrefix, $runId, $attempt) as $job) {
+        foreach ($this->failedJobs($token, $repoPrefix, $runId, $attempt) as $index => $job) {
             $step     = $this->failedStep($job);
             $stepName = null;
             if ($step !== null) {
@@ -93,9 +99,16 @@ class WorkflowRunFailureInspector
 
             $jobName = (string) ($job->name ?? "job {$job->id}");
             $jobUrl  = (string) ($job->html_url ?? "");
-            $log     = $this->stepLog($token, $repoPrefix, $job, $step);
+            if ($index >= self::MAX_JOBS) {
+                $notRead      = WorkflowJobFailure::LOG_NOT_READ;
+                $failedJobs[] = new WorkflowJobFailure($jobName, $jobUrl, $stepName, [], $notRead);
+                continue;
+            }
+
+            $log = $this->stepLog($token, $repoPrefix, $job, $step);
             if ($log === null) {
-                $failedJobs[] = new WorkflowJobFailure($jobName, $jobUrl, $stepName, []);
+                $missing      = WorkflowJobFailure::LOG_MISSING;
+                $failedJobs[] = new WorkflowJobFailure($jobName, $jobUrl, $stepName, [], $missing);
                 continue;
             }
 
@@ -143,15 +156,15 @@ class WorkflowRunFailureInspector
 
 
     /**
-     * The failed jobs of a run attempt, following the pagination until MAX_JOBS are found:
-     * a large matrix can list a failed job past the first page.
+     * The failed (or timed out) jobs of a run attempt, following the pagination: a large matrix can
+     * list a failed job past the first page. Only the first MAX_JOBS have their log read.
      *
      * @param string $token      The installation token.
      * @param string $repoPrefix The repository's API path.
      * @param int    $runId      The workflow run.
      * @param int    $attempt    The run attempt.
      *
-     * @return array The failed jobs, at most MAX_JOBS.
+     * @return array The failed jobs, in GitHub's order, from at most MAX_JOB_PAGES pages.
      *
      * @throws \GuiBranco\Pancake\RequestException When a page of jobs can't be listed.
      */
@@ -159,23 +172,24 @@ class WorkflowRunFailureInspector
     {
         $failed = [];
         for ($page = 1; $page <= self::MAX_JOB_PAGES; $page++) {
-            $url      = sprintf("%s/actions/runs/%d/attempts/%d/jobs?per_page=%d&page=%d", $repoPrefix, $runId, $attempt, self::JOBS_PER_PAGE, $page);
+            $path     = sprintf("%s/actions/runs/%d/attempts/%d/jobs", $repoPrefix, $runId, $attempt);
+            $url      = sprintf("%s?per_page=%d&page=%d", $path, self::JOBS_PER_PAGE, $page);
             $response = doRequestGitHub($token, $url, null, "GET");
             $response->ensureSuccessStatus();
             $jobs = (json_decode($response->getBody())->jobs ?? []);
 
             foreach ($jobs as $job) {
-                if (($job->conclusion ?? null) === "failure") {
+                if (in_array(($job->conclusion ?? null), self::FAILED_CONCLUSIONS, true) === true) {
                     $failed[] = $job;
                 }
             }
 
-            if (count($failed) >= self::MAX_JOBS || count($jobs) < self::JOBS_PER_PAGE) {
+            if (count($jobs) < self::JOBS_PER_PAGE) {
                 break;
             }
         }
 
-        return array_slice($failed, 0, self::MAX_JOBS);
+        return $failed;
 
     }//end failedJobs()
 

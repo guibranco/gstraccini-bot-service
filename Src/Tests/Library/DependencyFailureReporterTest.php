@@ -255,6 +255,118 @@ class DependencyFailureReporterTest extends TestCase
 
 
     /**
+     * A job that printed nothing in its failed step is told apart from one whose log is gone.
+     *
+     * @return void
+     */
+    public function testFallbackTellsAnEmptyStepApart(): void
+    {
+        $this->failedRun("failure", "\n\n");
+        $this->pullRequest();
+
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
+
+        $comment = $this->github->posted()[0];
+        $this->assertStringContainsString("The failed step printed nothing.", $comment);
+        $this->assertStringNotContainsString("can't be read any more", $comment);
+
+    }//end testFallbackTellsAnEmptyStepApart()
+
+
+    /**
+     * Every failed or timed out job is named: the logs of the first five are read, the others listed.
+     *
+     * @return void
+     */
+    public function testFallbackListsEveryFailedJob(): void
+    {
+        $jobs = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $jobs[] = [
+                "id"         => $i,
+                "name"       => "matrix {$i}",
+                "conclusion" => ($i === 7 ? "timed_out" : "failure"),
+                "html_url"   => "https://github.com/owner/repo/actions/runs/".self::RUN_ID."/job/{$i}",
+                "steps"      => [],
+            ];
+            $this->github->answer("actions/jobs/{$i}/logs", "##[error]Process completed with exit code 1.\n");
+        }
+
+        $this->github->answer("jobs?per_page=100&page=1", json_encode(["jobs" => $jobs]));
+        $this->failedRun();
+        $this->pullRequest();
+
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
+
+        $comment = $this->github->posted()[0];
+        $this->assertSame(5, substr_count($comment, "<summary>Log excerpt</summary>"));
+        $this->assertStringContainsString("2 more job(s) failed, whose logs weren't read: [matrix 6]", $comment);
+        $jobLink = "[matrix 7](https://github.com/owner/repo/actions/runs/".self::RUN_ID."/job/7)";
+        $this->assertStringContainsString($jobLink, $comment);
+        $notRead = "GET ".FakeGitHub::TOKEN." ".self::REPO."/actions/jobs/6/logs";
+        $this->assertNotContains($notRead, $this->github->requests());
+
+    }//end testFallbackListsEveryFailedJob()
+
+
+    /**
+     * The fallback comment stays under GitHub's comment size limit: an excerpt that doesn't fit
+     * is left out, its job still named.
+     *
+     * @return void
+     */
+    public function testFallbackStaysUnderTheSizeLimit(): void
+    {
+        $jobs = [];
+        $line = "##[error]".str_repeat("y", 600)."\n";
+        for ($i = 1; $i <= 5; $i++) {
+            $jobs[] = [
+                "id"         => $i,
+                "name"       => "matrix {$i}",
+                "conclusion" => "failure",
+                "html_url"   => "https://github.com/owner/repo/actions/runs/".self::RUN_ID."/job/{$i}",
+                "steps"      => [],
+            ];
+            $this->github->answer("actions/jobs/{$i}/logs", str_repeat($line, 60));
+        }
+
+        $this->github->answer("jobs?per_page=100&page=1", json_encode(["jobs" => $jobs]));
+        $this->failedRun();
+        $this->pullRequest();
+
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
+
+        $comment = $this->github->posted()[0];
+        $this->assertLessThan(65536, mb_strlen($comment));
+        $this->assertStringContainsString("The log excerpt is too long to show here: see the job.", $comment);
+        $this->assertStringContainsString("**matrix 5**", $comment);
+
+    }//end testFallbackStaysUnderTheSizeLimit()
+
+
+    /**
+     * When the workflow fails again for another reason, its unread dependency notification is withdrawn.
+     *
+     * @return void
+     */
+    public function testFallbackWithdrawsTheNotification(): void
+    {
+        $this->failedRun();
+        $this->pullRequest();
+        $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+        $this->assertCount(1, $this->notifications->unread);
+
+        $this->failedRun("failure", "##[error]Process completed with exit code 1.\n");
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame(DependencyFailureReporter::KIND_FAILURE, $result["kind"]);
+        $this->assertSame([], $result["notified"]);
+        $this->assertSame([], $this->notifications->unread);
+
+    }//end testFallbackWithdrawsTheNotification()
+
+
+    /**
      * An out-of-support target framework, as the CSharpier linter action fails on it
      * (GuilhermeStracini/POC-dotnet-source-generator#184), is explained as a dependency problem.
      *
@@ -276,7 +388,7 @@ class DependencyFailureReporterTest extends TestCase
         $comment = $this->github->posted()[0];
         $finding = ".NET `UNSUPPORTED_TARGET_FRAMEWORK` while checking the target framework";
         $this->assertStringContainsString($finding, $comment);
-        $this->assertStringContainsString("`net8.0` (.NET 8.0 reached end of support on 2026-11-10)", $comment);
+        $this->assertStringContainsString("`net8.0` (out of support since 2026-11-10)", $comment);
         $advice = "The workflow can't pass until the projects target a framework the build supports.";
         $this->assertStringContainsString($advice, $comment);
         $this->assertStringNotContainsString("A dependency bot update can't pass", $comment);

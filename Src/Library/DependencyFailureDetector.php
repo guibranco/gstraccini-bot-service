@@ -483,11 +483,12 @@ class DependencyFailureDetector
      */
     private function detectLinterFrameworks(array $lines): ?DependencyFailure
     {
-        $failed   = false;
-        $projects = [];
-        $reasons  = [];
-        $excerpt  = [];
-        $annotation = '/^##\[error\].+ reached end of support on .+\. Upgrade the project to a supported framework\.$/';
+        $failed       = false;
+        $projects     = [];
+        $excerpt      = [];
+        $endOfSupport = [];
+        $annotation   = '/^##\[error\].+ reached end of support on .+\. '
+            .'Upgrade the project to a supported framework\.$/';
         foreach ($lines as $line) {
             $isAnnotation = (preg_match($annotation, $line) === 1);
             $isFinalLine  = str_contains($line, "One or more projects target an out-of-support .NET framework.");
@@ -496,10 +497,13 @@ class DependencyFailureDetector
                 continue;
             }
 
-            if (preg_match('/^\s*❌ (\S+):\d+\s+(\S+)\s+—\s+(.+)$/u', $line, $match) === 1) {
+            if (preg_match('/^\s*❌ (.+?):\d+\s+(\S+)\s+—\s+(.+)$/u', $line, $match) === 1) {
                 $projects[$match[2]][] = $match[1];
-                $reasons[$match[2]]    = $match[3];
                 $excerpt[]             = trim($line);
+                // Only the date is kept from the free text: the rest of the line is the job's own output.
+                if (preg_match('/end of support on (\d{4}-\d\d-\d\d)/', $match[3], $date) === 1) {
+                    $endOfSupport[$match[2]] = $date[1];
+                }
             }
         }
 
@@ -509,10 +513,14 @@ class DependencyFailureDetector
 
         $parts = [];
         foreach ($projects as $framework => $paths) {
-            $paths   = array_values(array_unique($paths));
-            $quoted  = array_map(fn ($path) => $this->code($path), $paths);
-            $reason  = rtrim($reasons[$framework], ".");
-            $parts[] = sprintf("%s (%s) in %s", $this->code($framework), $reason, implode(", ", $quoted));
+            $paths  = array_values(array_unique($paths));
+            $quoted = array_map(fn ($path) => $this->code($path), $paths);
+            $since  = "";
+            if (isset($endOfSupport[$framework]) === true) {
+                $since = " (out of support since {$endOfSupport[$framework]})";
+            }
+
+            $parts[] = sprintf("%s%s in %s", $this->code($framework), $since, implode(", ", $quoted));
         }
 
         $summary  = "Out-of-support target framework: ".implode("; ", $parts).". ";

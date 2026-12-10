@@ -78,12 +78,28 @@ class WorkflowLogExcerptTest extends TestCase
 
         $lines = $this->excerpt->extract($log);
 
+        $this->assertCount(41, $lines);
         $this->assertSame("line 16", $lines[0]);
-        $this->assertSame("Error: error 1", $lines[15]);
-        $this->assertSame("Error: error 25", $lines[39]);
-        $this->assertSame("… 5 more line(s)", end($lines));
+        $this->assertSame("line 25", $lines[9]);
+        $this->assertSame("… 5 more line(s)", $lines[10]);
+        $this->assertSame("Error: error 1", $lines[11]);
+        $this->assertSame("Error: error 30", end($lines));
 
     }//end testLimitsTheContextAndTheLength()
+
+
+    /**
+     * A very long line, such as minified output, is cut.
+     *
+     * @return void
+     */
+    public function testCutsAVeryLongLine(): void
+    {
+        $lines = $this->excerpt->extract(str_repeat("x", 2000)."\n##[error]Process completed with exit code 1.\n");
+
+        $this->assertSame(str_repeat("x", 500)."…", $lines[0]);
+
+    }//end testCutsAVeryLongLine()
 
 
     /**

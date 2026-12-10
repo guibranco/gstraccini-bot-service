@@ -126,7 +126,7 @@ class DependencyFailureDetectorTest extends TestCase
         $this->assertSame("UNSUPPORTED_TARGET_FRAMEWORK", $failure->code);
         $this->assertSame(DependencyFailure::KIND_FRAMEWORK, $failure->kind);
         $this->assertSame(
-            "Out-of-support target framework: `net8.0` (".self::NET8_EOL.") in "
+            "Out-of-support target framework: `net8.0` (out of support since 2026-11-10) in "
             ."`".self::SRC_PROJECT."`, `".self::TEST_PROJECT."`. "
             ."Retarget the project(s) to a supported .NET version.",
             $failure->summary
@@ -137,6 +137,28 @@ class DependencyFailureDetectorTest extends TestCase
         ], $failure->excerpt);
 
     }//end testExplainsLinterUnsupportedFramework()
+
+
+    /**
+     * A project path with spaces is read up to its line number, and only the date is kept from
+     * the free text after the dash: the rest is the job's own output, which could carry Markdown.
+     *
+     * @return void
+     */
+    public function testReadsSpacedPathsAndKeepsOnlyTheDate(): void
+    {
+        $log  = "  ❌ My App/My App.csproj:4  net6.0  — [click](https://evil.example) end of support on 2024-11-12\n";
+        $log .= "##[error].NET 6.0 reached end of support on 2024-11-12. ";
+        $log .= "Upgrade the project to a supported framework.\n";
+
+        $failure = $this->detector->detect($log);
+
+        $this->assertNotNull($failure);
+        $expected = "`net6.0` (out of support since 2024-11-12) in `My App/My App.csproj`";
+        $this->assertStringContainsString($expected, $failure->summary);
+        $this->assertStringNotContainsString("evil", $failure->summary);
+
+    }//end testReadsSpacedPathsAndKeepsOnlyTheDate()
 
 
     /**

@@ -17,6 +17,15 @@ class DependencyFailureCommentBuilder
     /** The largest notification message kept with its log excerpts (the notifications table keeps a TEXT). */
     private const NOTIFICATION_MAX_BYTES = 60000;
 
+    /** The longest fallback comment, under GitHub's 65,536-character limit with room to spare. */
+    private const FAILURE_BODY_MAX_LENGTH = 60000;
+
+    /** Characters kept back from the excerpts for the list of the jobs whose log wasn't read. */
+    private const LISTED_JOBS_RESERVE = 6000;
+
+    /** Most jobs named in that list. */
+    private const MAX_LISTED_JOBS = 20;
+
 
     /**
      * The marker of a workflow's comment.
@@ -64,7 +73,10 @@ class DependencyFailureCommentBuilder
 
 
     /**
-     * The comment about a run that failed for a reason not recognised as a dependency problem.
+     * The comment about a run that failed for a reason not recognised as a dependency problem. Every
+     * failed job is named and linked; the jobs whose log was read get its excerpt while the comment
+     * stays within FAILURE_BODY_MAX_LENGTH (GitHub refuses a comment over 65,536 characters), the
+     * others are listed after them, at most MAX_LISTED_JOBS.
      *
      * @param int                  $workflowId   The workflow.
      * @param string               $workflowName The workflow's name.
@@ -84,39 +96,120 @@ class DependencyFailureCommentBuilder
         $shortSha = substr($headSha, 0, 7);
         $workflow = $this->inline($workflowName);
 
+        $footer  = "<sub>Taken from the job logs of {$shortSha}; no dependency problem was recognised in them. ";
+        $footer .= "This comment is updated when the workflow fails again.</sub>\n";
+
         $body  = $this->marker($workflowId)."\n";
         $body .= "### ❌ Workflow failed\n\n";
         $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha}:\n\n";
 
+        $notRead = [];
         foreach ($failedJobs as $job) {
-            $where = "**{$this->inline($job->jobName)}**";
-            if ($job->jobUrl !== "") {
-                $where = "[{$where}]({$job->jobUrl})";
-            }
-
-            if ($job->stepName !== null) {
-                $where .= " › {$this->inline($job->stepName)}";
-            }
-
-            $body .= "#### {$where}\n\n";
-            if (empty($job->excerpt) === true) {
-                $body .= "The job's log can't be read any more.\n\n";
+            if ($job->log === WorkflowJobFailure::LOG_NOT_READ) {
+                $notRead[] = $job;
                 continue;
             }
 
-            $excerpt = implode("\n", $job->excerpt);
-            $fence   = $this->fence($excerpt);
-            $body   .= "<details><summary>Log excerpt</summary>\n\n";
-            $body   .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
-            $body   .= "</details>\n\n";
+            $used   = (mb_strlen($body) + mb_strlen($footer) + self::LISTED_JOBS_RESERVE);
+            $body  .= $this->describeFailedJob($job, (self::FAILURE_BODY_MAX_LENGTH - $used));
         }
 
-        $body .= "<sub>Taken from the job logs of {$shortSha}; no dependency problem was recognised in them. ";
-        $body .= "This comment is updated when the workflow fails again.</sub>\n";
+        $body .= $this->listNotReadJobs($notRead);
 
-        return $body;
+        return $body.$footer;
 
     }//end buildFailure()
+
+
+    /**
+     * One failed job of the fallback comment: its heading, and its log excerpt when it fits the budget.
+     *
+     * @param WorkflowJobFailure $job    The job.
+     * @param int                $budget The characters left for this job in the comment.
+     *
+     * @return string
+     */
+    private function describeFailedJob(WorkflowJobFailure $job, int $budget): string
+    {
+        $text = "#### {$this->jobLink($job->jobName, $job->jobUrl, true)}";
+        if ($job->stepName !== null) {
+            $text .= " › {$this->inline($job->stepName)}";
+        }
+
+        $text .= "\n\n";
+        if ($job->log === WorkflowJobFailure::LOG_MISSING) {
+            return $text."The job's log can't be read any more.\n\n";
+        }
+
+        if (empty($job->excerpt) === true) {
+            return $text."The failed step printed nothing.\n\n";
+        }
+
+        $excerpt  = implode("\n", $job->excerpt);
+        $fence    = $this->fence($excerpt);
+        $details  = "<details><summary>Log excerpt</summary>\n\n";
+        $details .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
+        $details .= "</details>\n\n";
+        if (mb_strlen($text.$details) > $budget) {
+            return $text."The log excerpt is too long to show here: see the job.\n\n";
+        }
+
+        return $text.$details;
+
+    }//end describeFailedJob()
+
+
+    /**
+     * The failed jobs whose log wasn't read, as one line of links, at most MAX_LISTED_JOBS.
+     *
+     * @param WorkflowJobFailure[] $jobs The jobs.
+     *
+     * @return string
+     */
+    private function listNotReadJobs(array $jobs): string
+    {
+        if (empty($jobs) === true) {
+            return "";
+        }
+
+        $links = [];
+        foreach (array_slice($jobs, 0, self::MAX_LISTED_JOBS) as $job) {
+            $links[] = $this->jobLink($job->jobName, $job->jobUrl, false);
+        }
+
+        $text = sprintf("%d more job(s) failed, whose logs weren't read: %s", count($jobs), implode(", ", $links));
+        if (count($jobs) > self::MAX_LISTED_JOBS) {
+            $text .= sprintf(" and %d more", (count($jobs) - self::MAX_LISTED_JOBS));
+        }
+
+        return $text.".\n\n";
+
+    }//end listNotReadJobs()
+
+
+    /**
+     * A job's name, linked to its page when there is one.
+     *
+     * @param string $name The job's name.
+     * @param string $url  The job's page, or "".
+     * @param bool   $bold Whether the name is in bold.
+     *
+     * @return string
+     */
+    private function jobLink(string $name, string $url, bool $bold): string
+    {
+        $text = $this->inline($name);
+        if ($bold === true) {
+            $text = "**{$text}**";
+        }
+
+        if ($url === "") {
+            return $text;
+        }
+
+        return "[{$text}]({$url})";
+
+    }//end jobLink()
 
 
     /**
