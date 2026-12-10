@@ -36,7 +36,7 @@ class WorkflowLogExcerptTest extends TestCase
      *
      * @return void
      */
-    public function testKeepsTheLinesFromBeforeTheFirstErrorToTheLast(): void
+    public function testKeepsLinesAroundTheErrors(): void
     {
         $log  = "2026-12-07T12:32:13.7138881Z ##[group]Run npm test\n";
         $log .= "2026-12-07T12:32:13.7138881Z \x1B[36;1mnpm test\x1B[0m\n";
@@ -57,7 +57,7 @@ class WorkflowLogExcerptTest extends TestCase
             "Error: Process completed with exit code 1.",
         ], $this->excerpt->extract($log));
 
-    }//end testKeepsTheLinesFromBeforeTheFirstErrorToTheLast()
+    }//end testKeepsLinesAroundTheErrors()
 
 
     /**

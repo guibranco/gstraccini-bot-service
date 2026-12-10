@@ -106,7 +106,7 @@ class DependencyFailureDetectorTest extends TestCase
      *
      * @return void
      */
-    public function testExplainsAnUnsupportedTargetFrameworkFromTheLinter(): void
+    public function testExplainsLinterUnsupportedFramework(): void
     {
         $failure = $this->detector->detect(file_get_contents(self::FIXTURES."dotnet-unsupported-framework-poc-dotnet-source-generator-184.log"));
 
@@ -125,7 +125,7 @@ class DependencyFailureDetectorTest extends TestCase
             "❌ Tests/POCSourceGenerator.Tests/POCSourceGenerator.Tests.csproj:3  net8.0  — .NET 8.0 reached end of support on 2026-11-10",
         ], $failure->excerpt);
 
-    }//end testExplainsAnUnsupportedTargetFrameworkFromTheLinter()
+    }//end testExplainsLinterUnsupportedFramework()
 
 
     /**
@@ -133,7 +133,7 @@ class DependencyFailureDetectorTest extends TestCase
      *
      * @return void
      */
-    public function testIgnoresTheLinterFrameworksInWarningMode(): void
+    public function testIgnoresLinterWarningMode(): void
     {
         $log  = "Detected target frameworks:\n";
         $log .= "  ❌ App/App.csproj:4  net8.0  — .NET 8.0 reached end of support on 2026-11-10\n";
@@ -142,7 +142,7 @@ class DependencyFailureDetectorTest extends TestCase
 
         $this->assertNull($this->detector->detect($log));
 
-    }//end testIgnoresTheLinterFrameworksInWarningMode()
+    }//end testIgnoresLinterWarningMode()
 
 
     /**

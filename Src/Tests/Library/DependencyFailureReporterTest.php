@@ -206,7 +206,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    public function testFallsBackToTheFailedJobsWhenTheFailureIsNotADependency(): void
+    public function testFallsBackWhenNotADependency(): void
     {
         $this->failedRun("failure", "FAIL src/App.test.tsx\n  Expected: 2, Received: 3\n##[error]Process completed with exit code 1.\n");
         $this->pullRequest();
@@ -229,7 +229,7 @@ class DependencyFailureReporterTest extends TestCase
         $this->assertStringContainsString("FAIL src/App.test.tsx\n  Expected: 2, Received: 3\nError: Process completed with exit code 1.", $comment);
         $this->assertStringNotContainsString("📦", $comment);
 
-    }//end testFallsBackToTheFailedJobsWhenTheFailureIsNotADependency()
+    }//end testFallsBackWhenNotADependency()
 
 
     /**
@@ -282,7 +282,7 @@ class DependencyFailureReporterTest extends TestCase
      *
      * @return void
      */
-    public function testTheFallbackUpdatesTheWorkflowsComment(): void
+    public function testFallbackUpdatesTheComment(): void
     {
         $marker = (new DependencyFailureCommentBuilder())->marker(self::WORKFLOW_ID);
         $this->github->comments(1, [["id" => 555, "user" => ["type" => "Bot"], "body" => "{$marker}\n### 📦 Dependency problem\n"]]);
@@ -296,7 +296,7 @@ class DependencyFailureReporterTest extends TestCase
         $this->assertContains("PATCH ".FakeGitHub::TOKEN." ".self::REPO."/issues/comments/555", $this->github->requests());
         $this->assertSame([], $this->github->posted());
 
-    }//end testTheFallbackUpdatesTheWorkflowsComment()
+    }//end testFallbackUpdatesTheComment()
 
 
     /**
