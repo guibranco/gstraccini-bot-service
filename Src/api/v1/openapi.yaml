@@ -842,7 +842,10 @@ paths:
       summary: Add a trusted pull request sender
       description: >-
         Adds a GitHub login (a user, or a GitHub App ending with [bot]) to the signed-in user's trusted senders.
-        Each user can add up to 50 senders; built-in senders can't be added.
+        The login is looked up on GitHub and stored with its account id, which is what the bot matches, so a
+        renamed login (or another account claiming it) is never trusted. Users can't add themselves (the bot
+        already handles their own pull requests) nor organizations. Each user can add up to 50 senders; built-in
+        senders can't be added.
       operationId: addTrustedSender
       tags:
         - Account
@@ -874,9 +877,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/TrustedSender'
         '400':
-          description: Invalid login, or the limit of 50 senders was reached
+          description: Invalid login, the signed-in user themself, an organization, or the limit of 50 senders was reached
+        '404':
+          description: No GitHub account has this login
         '409':
           description: The sender is already trusted (built in or already added)
+        '503':
+          description: GitHub could not be reached to look the account up
   /trusted-senders/{login}:
     delete:
       summary: Remove a trusted pull request sender
@@ -1726,6 +1733,11 @@ components:
         login:
           type: string
           example: renovate[bot]
+        id:
+          type: integer
+          nullable: true
+          description: The GitHub account id the bot matches; null when it couldn't be looked up
+          example: 29139614
         avatarUrl:
           type: string
           format: uri

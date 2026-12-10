@@ -3,6 +3,7 @@
 namespace GuiBranco\GStracciniBot\Tests\Library;
 
 use GuiBranco\GStracciniBot\Library\DatabaseException;
+use GuiBranco\GStracciniBot\Library\GitHubAccount;
 use GuiBranco\GStracciniBot\Library\TrustedSenderMatch;
 use GuiBranco\GStracciniBot\Library\TrustedSenders;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -14,9 +15,9 @@ use PHPUnit\Framework\TestCase;
 class InMemoryTrustedSenders extends TrustedSenders
 {
     /**
-     * The users who trusted each sender, keyed by installation id then sender.
+     * The users who trusted each sender, keyed by installation id then sender account id.
      *
-     * @var array<int, array<string, string[]>>
+     * @var array<int, array<int, string[]>>
      */
     public array $trusted = [];
 
@@ -38,19 +39,19 @@ class InMemoryTrustedSenders extends TrustedSenders
     /**
      * Looks the sender up in the in-memory list.
      *
-     * @param int    $installationId The installation.
-     * @param string $sender         The sender's login.
+     * @param int $installationId The installation.
+     * @param int $senderId       The sender's account id.
      *
      * @return string[]|null
      */
-    protected function readTrustedBy(int $installationId, string $sender): ?array
+    protected function readTrustedBy(int $installationId, int $senderId): ?array
     {
-        $this->lookups[] = "{$installationId}:{$sender}";
+        $this->lookups[] = "{$installationId}:{$senderId}";
         if ($this->databaseDown === true) {
             throw new DatabaseException('Failed to connect to MySQL');
         }
 
-        return ($this->trusted[$installationId][$sender] ?? null);
+        return ($this->trusted[$installationId][$senderId] ?? null);
 
     }//end readTrustedBy()
 
@@ -138,11 +139,11 @@ class TrustedSendersTest extends TestCase
 
 
     /**
-     * The built-in senders are the auto review and auto merge submitters of the config.
+     * The built-in senders are the auto review submitters of the config, not the bot owner's auto merge.
      *
      * @return void
      */
-    public function testBuiltInAreReviewAndMergeSubmitters(): void
+    public function testBuiltInAreAutoReviewSubmitters(): void
     {
         $senders = new TrustedSenders();
         $config = json_decode(
@@ -150,10 +151,10 @@ class TrustedSendersTest extends TestCase
             .'"autoMergeSubmitters":["depfu[bot]","guibranco"]}}'
         );
 
-        $this->assertSame(['dependabot[bot]', 'depfu[bot]', 'guibranco'], $senders->builtIn($config));
+        $this->assertSame(['dependabot[bot]', 'depfu[bot]'], $senders->builtIn($config));
         $this->assertSame([], $senders->builtIn(json_decode('{}')));
 
-    }//end testBuiltInAreReviewAndMergeSubmitters()
+    }//end testBuiltInAreAutoReviewSubmitters()
 
 
     /**
@@ -180,13 +181,13 @@ class TrustedSendersTest extends TestCase
     public function testTrustedOnlyWhereAUserAddedIt(): void
     {
         $senders = new InMemoryTrustedSenders();
-        $senders->trusted = [10 => ['renovate[bot]' => ['alice', 'bob']]];
+        $senders->trusted = [10 => [29139614 => ['alice', 'bob']]];
 
-        $match = $senders->findOnInstallation(10, 'renovate[bot]');
+        $match = $senders->findOnInstallation(10, 29139614);
         $this->assertTrue($match->trusted);
         $this->assertSame(['alice', 'bob'], $match->trustedBy);
-        $this->assertFalse($senders->findOnInstallation(11, 'renovate[bot]')->trusted);
-        $this->assertFalse($senders->findOnInstallation(10, 'someone')->trusted);
+        $this->assertFalse($senders->findOnInstallation(11, 29139614)->trusted);
+        $this->assertFalse($senders->findOnInstallation(10, 12345)->trusted);
 
     }//end testTrustedOnlyWhereAUserAddedIt()
 
@@ -200,8 +201,8 @@ class TrustedSendersTest extends TestCase
     {
         $senders = new InMemoryTrustedSenders();
 
-        $this->assertFalse($senders->findOnInstallation(10, 'not a login')->trusted);
-        $this->assertFalse($senders->findOnInstallation(0, 'renovate[bot]')->trusted);
+        $this->assertFalse($senders->findOnInstallation(10, 0)->trusted);
+        $this->assertFalse($senders->findOnInstallation(0, 29139614)->trusted);
         $this->assertSame([], $senders->lookups);
 
     }//end testNoLookupForInvalidInput()
@@ -215,11 +216,11 @@ class TrustedSendersTest extends TestCase
     public function testNotTrustedWhenTheDatabaseIsDown(): void
     {
         $senders = new InMemoryTrustedSenders();
-        $senders->trusted = [10 => ['renovate[bot]' => ['alice']]];
+        $senders->trusted = [10 => [29139614 => ['alice']]];
         $senders->databaseDown = true;
 
-        $this->assertFalse($senders->findOnInstallation(10, 'renovate[bot]')->trusted);
-        $this->assertSame(['10:renovate[bot]'], $senders->lookups);
+        $this->assertFalse($senders->findOnInstallation(10, 29139614)->trusted);
+        $this->assertSame(['10:29139614'], $senders->lookups);
 
     }//end testNotTrustedWhenTheDatabaseIsDown()
 
@@ -240,6 +241,23 @@ class TrustedSendersTest extends TestCase
         $this->assertFalse((new TrustedSenderMatch(true, []))->isTrustedBy('alice'));
 
     }//end testOnlyTrustingUsersMayApprove()
+
+
+    /**
+     * Users can't trust themselves (the bot already handles their own pull requests) nor organizations.
+     *
+     * @return void
+     */
+    public function testRejectsSelfAndOrganizations(): void
+    {
+        $senders = new TrustedSenders();
+
+        $this->assertNotNull($senders->rejectionFor(new GitHubAccount(42, 'me', 'User'), 42));
+        $this->assertNotNull($senders->rejectionFor(new GitHubAccount(7, 'some-org', 'Organization'), 42));
+        $this->assertNull($senders->rejectionFor(new GitHubAccount(29139614, 'renovate[bot]', 'Bot'), 42));
+        $this->assertNull($senders->rejectionFor(new GitHubAccount(8, 'alice', 'User'), 42));
+
+    }//end testRejectsSelfAndOrganizations()
 
 
 }//end class

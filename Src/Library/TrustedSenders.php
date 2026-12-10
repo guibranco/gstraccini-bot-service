@@ -5,16 +5,16 @@ namespace GuiBranco\GStracciniBot\Library;
 use Exception;
 
 /**
- * Trusted pull request senders: GitHub logins whose pull requests the bot
+ * Trusted pull request senders: GitHub accounts whose pull requests the bot
  * automatically reviews and merges once every check passes.
  *
  * Two sources are combined:
  *
  * * The built-in senders, trusted for everyone: `pullRequests.autoReviewSubmitters`
- *   (auto review) and `pullRequests.autoMergeSubmitters` (auto merge) in the config.
+ *   in the config, matched by login.
  * * The senders a user added from the portal / website settings
- *   (`user_trusted_senders`), trusted on the repositories of every installation the
- *   user is mapped to in `user_installations`.
+ *   (`user_trusted_senders`), matched by GitHub account id, on the repositories of
+ *   every installation the user is mapped to in `user_installations`.
  *
  * A user-added sender gets the owner's approval only when the owner token is the
  * stored token of a user who trusted that sender, never another user's token nor the
@@ -50,7 +50,9 @@ class TrustedSenders
 
 
     /**
-     * The built-in senders, trusted for everyone: the auto review and auto merge submitters of the config.
+     * The built-in senders, trusted for everyone: the auto review submitters of the config. The auto merge
+     * submitters that are not also auto review submitters (the bot owner's own pull requests) are a separate
+     * feature of the bot, not trusted senders.
      *
      * @param object $config The bot configuration.
      *
@@ -58,12 +60,32 @@ class TrustedSenders
      */
     public function builtIn(object $config): array
     {
-        $review = ($config->pullRequests->autoReviewSubmitters ?? []);
-        $merge = ($config->pullRequests->autoMergeSubmitters ?? []);
-
-        return array_values(array_unique(array_merge($review, $merge)));
+        return array_values(($config->pullRequests->autoReviewSubmitters ?? []));
 
     }//end builtIn()
+
+
+    /**
+     * Why an account can't be added to a user's trusted senders.
+     *
+     * @param GitHubAccount $account The account, as GitHub reported it.
+     * @param int           $userId  The GitHub id of the user adding it.
+     *
+     * @return string|null The reason, or null when the account can be added.
+     */
+    public function rejectionFor(GitHubAccount $account, int $userId): ?string
+    {
+        if ($account->accountId === $userId) {
+            return "You can't add yourself: the bot already handles your own pull requests";
+        }
+
+        if (strcasecmp($account->type, "Organization") === 0) {
+            return "Organizations can't open pull requests: add a user or a GitHub App ([bot]) instead";
+        }
+
+        return null;
+
+    }//end rejectionFor()
 
 
     /**
@@ -88,31 +110,32 @@ class TrustedSenders
 
 
     /**
-     * Finds the users of the installation who added the sender to their trusted senders.
+     * Finds the users of the installation who added the sender to their trusted senders, by the sender's GitHub
+     * account id: a renamed login, or another account that claims it, is never matched.
      *
-     * @param int    $installationId The installation the pull request belongs to.
-     * @param string $sender         The login of the pull request sender.
+     * @param int $installationId The installation the pull request belongs to.
+     * @param int $senderId       The GitHub account id of the pull request's author.
      *
      * @return TrustedSenderMatch Not trusted when no user did, or when the list can't be read.
      */
-    public function findOnInstallation(int $installationId, string $sender): TrustedSenderMatch
+    public function findOnInstallation(int $installationId, int $senderId): TrustedSenderMatch
     {
         global $logStream;
 
-        if ($installationId <= 0 || $this->isValidLogin($sender) === false) {
+        if ($installationId <= 0 || $senderId <= 0) {
             return new TrustedSenderMatch(false, []);
         }
 
         try {
-            $trustedBy = $this->readTrustedBy($installationId, $sender);
+            $trustedBy = $this->readTrustedBy($installationId, $senderId);
         } catch (Exception $exception) {
             // Trust is never granted when the list can't be read.
             $context = [];
             $context["installationId"] = $installationId;
-            $context["sender"] = $sender;
+            $context["senderId"] = $senderId;
             $context["error"] = $exception->getMessage();
             $logStream?->error(
-                "Unable to read the trusted senders of installation #{installationId} for {sender}: {error}",
+                "Unable to read the trusted senders of installation #{installationId} for sender #{senderId}: {error}",
                 $context,
                 "trusted_senders"
             );
@@ -131,25 +154,25 @@ class TrustedSenders
     /**
      * Reads the logins of the installation's active users who trusted the sender.
      *
-     * @param int    $installationId The installation.
-     * @param string $sender         The sender's login.
+     * @param int $installationId The installation.
+     * @param int $senderId       The sender's GitHub account id.
      *
      * @return string[]|null The logins (a user without a known login is left out), or null when no user did.
      *
      * @throws DatabaseException When the database can't be read.
      */
-    protected function readTrustedBy(int $installationId, string $sender): ?array
+    protected function readTrustedBy(int $installationId, int $senderId): ?array
     {
         $sql = "SELECT gu.Login AS login
                 FROM user_installations uins
                 INNER JOIN user_trusted_senders uts ON uts.UserId = uins.UserId
                 LEFT JOIN github_users gu
                     ON gu.Sequence = (SELECT MAX(Sequence) FROM github_users WHERE UserId = uins.UserId)
-                WHERE uins.InstallationId = ? AND uins.RemovedAt IS NULL AND uts.Login = ?";
+                WHERE uins.InstallationId = ? AND uins.RemovedAt IS NULL AND uts.SenderId = ?";
 
         $mysqli = connectToDatabase();
         $stmt = $mysqli->prepare($sql);
-        $stmt->bind_param("is", $installationId, $sender);
+        $stmt->bind_param("ii", $installationId, $senderId);
         if ($stmt->execute() === false) {
             $failure = statementFailed($stmt);
             $stmt->close();
