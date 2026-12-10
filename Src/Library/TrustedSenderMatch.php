@@ -7,8 +7,6 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 final class TrustedSenderMatch
 {
-
-
     /**
      * Holds the match.
      *
