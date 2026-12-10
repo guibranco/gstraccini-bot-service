@@ -46,6 +46,12 @@ paths:
       responses:
         '200':
           description: Service is healthy
+          headers:
+            X-App-Version:
+              description: The deployed version of the API (`dev` when unknown)
+              schema:
+                type: string
+                example: 1.2.3
           content:
             text/plain:
               schema:
