@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Trusted pull request senders endpoints: the GitHub logins whose pull requests
+ * Trusted pull request senders endpoints: the GitHub accounts whose pull requests
  * the bot automatically reviews and merges once every check passes, on the
  * repositories of the signed-in user's installations.
  *
@@ -9,14 +9,21 @@
  *   POST   /v1/trusted-senders?userId=           {"login": "renovate[bot]"}
  *   DELETE /v1/trusted-senders/{login}?userId=   removes a user-added sender
  *
- * The trailing slash is optional. The built-in senders (the config's
- * `pullRequests.autoReviewSubmitters`) are trusted for everyone and can't be
- * added or removed.
+ * The trailing slash is optional. A sender is added by login, looked up on GitHub
+ * and stored with its account id, which is what the bot matches: a renamed login,
+ * or another account that claims it, is never trusted. Users can't add themselves
+ * (the bot already handles their own pull requests) nor organizations. The
+ * built-in senders (the config's `pullRequests.autoReviewSubmitters`) are trusted
+ * for everyone and can't be added or removed.
  */
 
+use GuiBranco\GStracciniBot\Library\GitHubAccount;
+use GuiBranco\GStracciniBot\Library\GitHubAccountLookup;
 use GuiBranco\GStracciniBot\Library\TrustedSenders;
 
 require_once __DIR__.'/includes/userApiBootstrap.php';
+require_once $workerDir.'/Library/GitHubAccount.php';
+require_once $workerDir.'/Library/GitHubAccountLookup.php';
 require_once $workerDir.'/Library/TrustedSenders.php';
 
 
@@ -64,21 +71,47 @@ function loadBuiltInTrustedSenders(TrustedSenders $trustedSenders, string $worke
 
 
 /**
+ * Looks a login up, telling "no such account" apart from GitHub being unreachable.
+ *
+ * @param callable $lookup Looks the login up: GitHubAccountLookup::find (display) or findFresh (adding).
+ * @param string   $login  The login.
+ *
+ * @return GitHubAccount|null|false The account, null when GitHub has none, false when GitHub can't be reached.
+ */
+function lookUpTrustedSender(callable $lookup, string $login): GitHubAccount|null|false
+{
+    try {
+        return $lookup($login);
+    } catch (\Throwable $e) {
+        return false;
+    }
+
+}//end lookUpTrustedSender()
+
+
+/**
  * Describes a sender for the response.
  *
- * @param string      $login   The sender's login.
- * @param string|null $addedAt When the user added it; null for a built-in sender.
- * @param boolean     $builtIn Whether the sender is built in.
+ * @param string      $login     The sender's login.
+ * @param int|null    $accountId The sender's GitHub account id; null when unknown.
+ * @param string|null $addedAt   When the user added it; null for a built-in sender.
+ * @param boolean     $builtIn   Whether the sender is built in.
  *
  * @return array
  */
-function describeTrustedSender(string $login, ?string $addedAt, bool $builtIn): array
+function describeTrustedSender(string $login, ?int $accountId, ?string $addedAt, bool $builtIn): array
 {
-    $avatarLogin = preg_replace('/\[bot\]$/', '', $login);
+    // By account id, the avatar of a GitHub App's [bot] account works too; by login it only works when a user
+    // or an organization happens to own the app's name.
+    $avatarUrl = 'https://github.com/'.rawurlencode(preg_replace('/\[bot\]$/', '', $login)).'.png?size=64';
+    if ($accountId !== null) {
+        $avatarUrl = (new GitHubAccount($accountId, $login, 'User'))->avatarUrl();
+    }
 
     return [
         'login'     => $login,
-        'avatarUrl' => 'https://github.com/'.rawurlencode($avatarLogin).'.png?size=64',
+        'id'        => $accountId,
+        'avatarUrl' => $avatarUrl,
         'addedAt'   => $addedAt,
         'builtIn'   => $builtIn,
     ];
@@ -92,13 +125,13 @@ function describeTrustedSender(string $login, ?string $addedAt, bool $builtIn): 
  * @param mysqli $mysqli The connection.
  * @param int    $userId The signed-in user.
  *
- * @return array<int, array{login: string, addedAt: string}>
+ * @return array<int, array{login: string, id: int|null, addedAt: string}>
  */
 function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
 {
     // UNIX_TIMESTAMP() is time zone independent, so the date is formatted as UTC whatever the session time zone.
     $stmt = $mysqli->prepare(
-        "SELECT Login AS login, UNIX_TIMESTAMP(CreatedAt) AS addedAt
+        "SELECT Login AS login, SenderId AS id, UNIX_TIMESTAMP(CreatedAt) AS addedAt
          FROM user_trusted_senders WHERE UserId = ? ORDER BY CreatedAt, Login"
     );
     $stmt->bind_param('i', $userId);
@@ -107,7 +140,11 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
     $rows = [];
     if ($result !== false) {
         foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
-            $rows[] = ['login' => $row['login'], 'addedAt' => gmdate('Y-m-d\TH:i:s\Z', (int) $row['addedAt'])];
+            $rows[] = [
+                'login'   => $row['login'],
+                'id'      => $row['id'] === null ? null : (int) $row['id'],
+                'addedAt' => gmdate('Y-m-d\TH:i:s\Z', (int) $row['addedAt']),
+            ];
         }
 
         $result->close();
@@ -121,43 +158,6 @@ function fetchUserTrustedSenders(mysqli $mysqli, int $userId): array
 
 
 /**
- * Finds why a sender can't be added, from the requested login and the current lists.
- *
- * @param TrustedSenders $trustedSenders The trusted senders helper.
- * @param mixed          $login          The requested login.
- * @param string[]       $builtIn        The built-in senders.
- * @param string[]       $userAdded      The senders the user already added (built-in ones excluded).
- *
- * @return array{0: int, 1: string}|null The HTTP status and error, or null when the sender can be added.
- */
-function findTrustedSenderAddError(
-    TrustedSenders $trustedSenders,
-    mixed $login,
-    array $builtIn,
-    array $userAdded
-): ?array {
-    if (is_string($login) === false || $trustedSenders->isValidLogin($login) === false) {
-        return [400, 'login must be a valid GitHub login'];
-    }
-
-    if ($trustedSenders->contains($login, $builtIn) === true) {
-        return [409, 'This sender is already trusted by default'];
-    }
-
-    if ($trustedSenders->contains($login, $userAdded) === true) {
-        return [409, 'This sender is already trusted'];
-    }
-
-    if (count($userAdded) >= TrustedSenders::MAX_PER_USER) {
-        return [400, 'You can add up to '.TrustedSenders::MAX_PER_USER.' trusted senders'];
-    }
-
-    return null;
-
-}//end findTrustedSenderAddError()
-
-
-/**
  * The senders the user added that are not built in: a sender that became built in later is neither listed
  * twice nor counted against the user's limit.
  *
@@ -166,7 +166,7 @@ function findTrustedSenderAddError(
  * @param int            $userId         The signed-in user.
  * @param string[]       $builtIn        The built-in senders.
  *
- * @return array<int, array{login: string, addedAt: string}>
+ * @return array<int, array{login: string, id: int|null, addedAt: string}>
  */
 function fetchUserOnlyTrustedSenders(TrustedSenders $trustedSenders, mysqli $mysqli, int $userId, array $builtIn): array
 {
@@ -180,6 +180,56 @@ function fetchUserOnlyTrustedSenders(TrustedSenders $trustedSenders, mysqli $mys
     return $rows;
 
 }//end fetchUserOnlyTrustedSenders()
+
+
+/**
+ * Finds why an account can't be added, from GitHub's answer and the user's current list.
+ *
+ * @param TrustedSenders           $trustedSenders The trusted senders helper.
+ * @param GitHubAccount|null|false $account        The account; null when GitHub has none, false when unreachable.
+ * @param int                      $userId         The signed-in user.
+ * @param string[]                 $builtIn        The built-in senders.
+ * @param array                    $userAdded      The senders the user already added (built-in ones excluded).
+ *
+ * @return array{0: int, 1: string}|null The HTTP status and error, or null when the account can be added.
+ */
+function findTrustedSenderAccountError(
+    TrustedSenders $trustedSenders,
+    GitHubAccount|null|false $account,
+    int $userId,
+    array $builtIn,
+    array $userAdded
+): ?array {
+    if ($account === false) {
+        return [503, 'Unable to look the account up on GitHub right now, try again later'];
+    }
+
+    if ($account === null) {
+        return [404, 'No GitHub account has this login'];
+    }
+
+    $rejection = $trustedSenders->rejectionFor($account, $userId);
+    if ($rejection !== null) {
+        return [400, $rejection];
+    }
+
+    if ($trustedSenders->contains($account->login, $builtIn) === true) {
+        return [409, 'This sender is already trusted by default'];
+    }
+
+    $alreadyAdded = (in_array($account->accountId, array_column($userAdded, 'id'), true)
+        || $trustedSenders->contains($account->login, array_column($userAdded, 'login')));
+    if ($alreadyAdded === true) {
+        return [409, 'This sender is already trusted'];
+    }
+
+    if (count($userAdded) >= TrustedSenders::MAX_PER_USER) {
+        return [400, 'You can add up to '.TrustedSenders::MAX_PER_USER.' trusted senders'];
+    }
+
+    return null;
+
+}//end findTrustedSenderAccountError()
 
 
 $path = (parse_url(($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?? '');
@@ -196,17 +246,26 @@ if (isset($matches[1]) === true && $matches[1] !== '') {
 
 $method = ($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $trustedSenders = new TrustedSenders();
+$lookup = new GitHubAccountLookup();
 $builtIn = loadBuiltInTrustedSenders($trustedSenders, $workerDir);
 
 try {
     if ($method === 'GET' && $loginInPath === null) {
         $senders = [];
         foreach ($builtIn as $login) {
-            $senders[] = describeTrustedSender($login, null, true);
+            $account = lookUpTrustedSender([$lookup, 'find'], $login);
+            $accountId = null;
+            if ($account instanceof GitHubAccount) {
+                $accountId = $account->accountId;
+            }
+
+            $senders[] = describeTrustedSender($login, $accountId, null, true);
         }
 
+        // A sender added before senders were matched by account id has no id: it is listed, never trusted, and can be
+        // removed and added again. Its id is not filled in from its login, which may since belong to another account.
         foreach (fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn) as $row) {
-            $senders[] = describeTrustedSender($row['login'], $row['addedAt'], false);
+            $senders[] = describeTrustedSender($row['login'], $row['id'], $row['addedAt'], false);
         }
 
         respondTrustedSenders($mysqli, 200, $senders);
@@ -220,15 +279,30 @@ try {
             $login = ltrim(trim($login), '@');
         }
 
-        $userAdded = array_column(fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn), 'login');
-        $error = findTrustedSenderAddError($trustedSenders, $login, $builtIn, $userAdded);
+        if (is_string($login) === false || $trustedSenders->isValidLogin($login) === false) {
+            respondTrustedSenders($mysqli, 400, ['error' => 'login must be a valid GitHub login']);
+            exit;
+        }
+
+        if ($trustedSenders->contains($login, $builtIn) === true) {
+            respondTrustedSenders($mysqli, 409, ['error' => 'This sender is already trusted by default']);
+            exit;
+        }
+
+        // Always looked up afresh: the id stored is the one that owns the login now.
+        $account = lookUpTrustedSender([$lookup, 'findFresh'], $login);
+        $userAdded = fetchUserOnlyTrustedSenders($trustedSenders, $mysqli, $userIdInt, $builtIn);
+        $error = findTrustedSenderAccountError($trustedSenders, $account, $userIdInt, $builtIn, $userAdded);
         if ($error !== null) {
             respondTrustedSenders($mysqli, $error[0], ['error' => $error[1]]);
             exit;
         }
 
-        $stmt = $mysqli->prepare('INSERT IGNORE INTO user_trusted_senders (UserId, Login) VALUES (?, ?)');
-        $stmt->bind_param('is', $userIdInt, $login);
+        // bind_param binds by reference, which readonly properties can't be: copy them first.
+        $senderId = $account->accountId;
+        $senderLogin = $account->login;
+        $stmt = $mysqli->prepare('INSERT IGNORE INTO user_trusted_senders (UserId, SenderId, Login) VALUES (?, ?, ?)');
+        $stmt->bind_param('iis', $userIdInt, $senderId, $senderLogin);
         $stmt->execute();
         $inserted = $stmt->affected_rows;
         $stmt->close();
@@ -239,7 +313,8 @@ try {
             exit;
         }
 
-        respondTrustedSenders($mysqli, 201, describeTrustedSender($login, gmdate('Y-m-d\TH:i:s\Z'), false));
+        $added = describeTrustedSender($senderLogin, $senderId, gmdate('Y-m-d\TH:i:s\Z'), false);
+        respondTrustedSenders($mysqli, 201, $added);
         exit;
     }
 

@@ -235,6 +235,7 @@ class PullRequestsHandler implements IHandler
         $fetched["draft"] = ($pullRequestUpdated->draft ?? null);
         $fetched["author"] = ($pullRequestUpdated->user->login ?? null);
         $this->trace('debug', 'PR {repo}#{pr} fetched: state {state}, mergeable_state {mergeable_state}, head {head_sha}', $fetched);
+        $metadata["trustedSender"] = $this->findTrustedSender($pullRequest, $pullRequestUpdated, $config);
 
         if ($pullRequestUpdated->state === "closed") {
             $logStream?->info(
@@ -1111,24 +1112,26 @@ class PullRequestsHandler implements IHandler
     }
 
     /**
-     * Finds the users of the pull request's installation who added its sender to their trusted senders.
-     * The built-in senders of the config are not looked up: they are trusted for everyone.
+     * Finds the users of the pull request's installation who added its author to their trusted senders, by the
+     * author's GitHub account id. The built-in senders of the config are not looked up: they are trusted for everyone.
      *
-     * @param object $pullRequest The pull request item being processed.
-     * @param object $config      The bot configuration.
+     * @param object $pullRequest        The pull request item being processed.
+     * @param object $pullRequestUpdated The pull request as returned by the GitHub API.
+     * @param object $config             The bot configuration.
      *
      * @return TrustedSenderMatch
      */
-    private function findTrustedSender($pullRequest, $config): TrustedSenderMatch
+    private function findTrustedSender($pullRequest, $pullRequestUpdated, $config): TrustedSenderMatch
     {
         $sender = (string) $pullRequest->Sender;
         if ($this->trustedSenders->contains($sender, $this->trustedSenders->builtIn($config)) === true) {
             return new TrustedSenderMatch(false, []);
         }
 
-        $match = $this->trustedSenders->findOnInstallation((int) $pullRequest->InstallationId, $sender);
+        $senderId = (int) ($pullRequestUpdated->user->id ?? 0);
+        $match = $this->trustedSenders->findOnInstallation((int) $pullRequest->InstallationId, $senderId);
         if ($match->trusted === true) {
-            $context = ["sender" => $sender, "trusted_by" => implode(", ", $match->trustedBy)];
+            $context = ["sender" => $sender, "sender_id" => $senderId, "trusted_by" => implode(", ", $match->trustedBy)];
             $this->trace('info', 'PR {repo}#{pr}: sender {sender} is a trusted sender of {trusted_by}', $context);
         }
 
@@ -1162,7 +1165,6 @@ class PullRequestsHandler implements IHandler
             "userToken" => $owner?->token,
             "ownerLogin" => $owner?->login,
             "ownerSource" => $owner?->source,
-            "trustedSender" => $this->findTrustedSender($pullRequest, $config),
             "mergeComment" => "@depfu merge",
             "commentsUrl" => $repoPrefix . ISSUES . $pullRequest->Number . "/comments",
             "pullRequestUrl" => $repoPrefix . PULLS . $pullRequest->Number,
