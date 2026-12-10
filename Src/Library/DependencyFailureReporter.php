@@ -142,13 +142,10 @@ class DependencyFailureReporter
             }
 
             $commentsUrl = "{$repoPrefix}/issues/{$number}/comments";
-            $result["pullRequests"][$number] = $this->upserter->upsert($token, $commentsUrl, $repoPrefix, $marker, $comment["body"]);
+            $outcome     = $this->upserter->upsert($token, $commentsUrl, $repoPrefix, $marker, $comment["body"]);
+            $result["pullRequests"][$number] = $outcome;
 
-            // Only a dependency problem is a notification: any other failure is the pull request's own business.
-            if ($comment["notification"] !== null
-                && $installationId !== null
-                && $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $comment["notification"]["title"], $comment["notification"]["message"]) === true
-            ) {
+            if ($this->notify($comment["notification"], $owner, $repo, $installationId, $pullRequest) === true) {
                 $result["notified"][] = $number;
             }
         }
@@ -156,6 +153,37 @@ class DependencyFailureReporter
         return $result;
 
     }//end report()
+
+
+    /**
+     * Logs the website/portal notification of a comment, if it has one: only a dependency problem
+     * does, any other failure being the pull request's own business.
+     *
+     * @param array|null $notification   The comment's notification: its title and message.
+     * @param string     $owner          The repository's owner.
+     * @param string     $repo           The repository's name.
+     * @param int|null   $installationId The GitHub App installation; without it, nothing is logged.
+     * @param object     $pullRequest    The pull request.
+     *
+     * @return bool Whether a notification was logged.
+     */
+    private function notify(
+        ?array $notification,
+        string $owner,
+        string $repo,
+        ?int $installationId,
+        object $pullRequest
+    ): bool {
+        if ($notification === null || $installationId === null) {
+            return false;
+        }
+
+        $title   = $notification["title"];
+        $message = $notification["message"];
+
+        return $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $title, $message);
+
+    }//end notify()
 
 
     /**
@@ -190,13 +218,14 @@ class DependencyFailureReporter
             ];
         }
 
-        if (empty($inspection->failedJobs) === true) {
+        $failedJobs = $inspection->failedJobs;
+        if (empty($failedJobs) === true) {
             return null;
         }
 
         return [
             "kind"         => self::KIND_FAILURE,
-            "body"         => $this->builder->buildFailure($workflowId, $name, $runUrl, $headSha, $inspection->failedJobs),
+            "body"         => $this->builder->buildFailure($workflowId, $name, $runUrl, $headSha, $failedJobs),
             "notification" => null,
         ];
 

@@ -56,8 +56,11 @@ class WorkflowRunFailureInspector
      * @param WorkflowLogStepSlicer|null     $slicer   Keeps the lines of the failed step.
      * @param WorkflowLogExcerpt|null        $excerpt  Picks the lines that show why a job failed.
      */
-    public function __construct(?DependencyFailureDetector $detector = null, ?WorkflowLogStepSlicer $slicer = null, ?WorkflowLogExcerpt $excerpt = null)
-    {
+    public function __construct(
+        ?DependencyFailureDetector $detector = null,
+        ?WorkflowLogStepSlicer $slicer = null,
+        ?WorkflowLogExcerpt $excerpt = null
+    ) {
         $this->detector = ($detector ?? new DependencyFailureDetector());
         $this->slicer   = ($slicer ?? new WorkflowLogStepSlicer());
         $this->excerpt  = ($excerpt ?? new WorkflowLogExcerpt());

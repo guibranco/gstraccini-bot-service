@@ -110,9 +110,9 @@ class WorkflowLogExcerpt
                 continue;
             }
 
-            if ((str_starts_with($line, "##[") === true && str_starts_with($line, self::ERROR_PREFIX) === false)
-                || str_starts_with($line, "Post job cleanup") === true
-            ) {
+            $isError  = str_starts_with($line, self::ERROR_PREFIX);
+            $isMarker = (str_starts_with($line, "##[") === true && $isError === false);
+            if ($isMarker === true || str_starts_with($line, "Post job cleanup") === true) {
                 continue;
             }
 

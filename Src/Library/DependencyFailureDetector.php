@@ -65,7 +65,14 @@ class DependencyFailureDetector
     {
         $lines = $this->clean($log);
 
-        return ($this->detectNpm($lines) ?? $this->detectPnpm($lines) ?? $this->detectYarn($lines) ?? $this->detectNuGet($lines) ?? $this->detectTargetFramework($lines) ?? $this->detectComposer($lines) ?? $this->detectPip($lines) ?? $this->detectModuleResolution($lines));
+        return ($this->detectNpm($lines)
+            ?? $this->detectPnpm($lines)
+            ?? $this->detectYarn($lines)
+            ?? $this->detectNuGet($lines)
+            ?? $this->detectTargetFramework($lines)
+            ?? $this->detectComposer($lines)
+            ?? $this->detectPip($lines)
+            ?? $this->detectModuleResolution($lines));
 
     }//end detect()
 
@@ -480,10 +487,11 @@ class DependencyFailureDetector
         $projects = [];
         $reasons  = [];
         $excerpt  = [];
+        $annotation = '/^##\[error\].+ reached end of support on .+\. Upgrade the project to a supported framework\.$/';
         foreach ($lines as $line) {
-            if (preg_match('/^##\[error\].+ reached end of support on .+\. Upgrade the project to a supported framework\.$/', $line) === 1
-                || str_contains($line, "One or more projects target an out-of-support .NET framework.") === true
-            ) {
+            $isAnnotation = (preg_match($annotation, $line) === 1);
+            $isFinalLine  = str_contains($line, "One or more projects target an out-of-support .NET framework.");
+            if ($isAnnotation === true || $isFinalLine === true) {
                 $failed = true;
                 continue;
             }
@@ -502,12 +510,16 @@ class DependencyFailureDetector
         $parts = [];
         foreach ($projects as $framework => $paths) {
             $paths   = array_values(array_unique($paths));
-            $parts[] = sprintf("%s (%s) in %s", $this->code($framework), rtrim($reasons[$framework], "."), implode(", ", array_map(fn ($path) => $this->code($path), $paths)));
+            $quoted  = array_map(fn ($path) => $this->code($path), $paths);
+            $reason  = rtrim($reasons[$framework], ".");
+            $parts[] = sprintf("%s (%s) in %s", $this->code($framework), $reason, implode(", ", $quoted));
         }
 
-        $summary = "Out-of-support target framework: ".implode("; ", $parts).". Retarget the project(s) to a supported .NET version.";
+        $summary  = "Out-of-support target framework: ".implode("; ", $parts).". ";
+        $summary .= "Retarget the project(s) to a supported .NET version.";
+        $kind     = DependencyFailure::KIND_FRAMEWORK;
 
-        return new DependencyFailure(".NET", "UNSUPPORTED_TARGET_FRAMEWORK", DependencyFailure::KIND_FRAMEWORK, $summary, $this->limit($excerpt));
+        return new DependencyFailure(".NET", "UNSUPPORTED_TARGET_FRAMEWORK", $kind, $summary, $this->limit($excerpt));
 
     }//end detectLinterFrameworks()
 
@@ -522,15 +534,21 @@ class DependencyFailureDetector
      */
     private function detectSdkFramework(array $lines): ?DependencyFailure
     {
+        $unsupported = "/\\berror NETSDK1138: The target framework '([^']+)' is out of support/";
+        $tooNew      = '/\berror NETSDK1045: The current \.NET SDK does not support targeting '
+            .'(\.NET (?:Core )?\d+(?:\.\d+)*)/';
+        $kind        = DependencyFailure::KIND_FRAMEWORK;
         foreach ($lines as $index => $line) {
-            if (preg_match("/\\berror NETSDK1138: The target framework '([^']+)' is out of support/", $line, $match) === 1) {
-                $summary = "{$this->code($match[1])} is out of support, and the build treats the warning as an error. Retarget the project to a supported .NET version.";
-                return new DependencyFailure(".NET", "NETSDK1138", DependencyFailure::KIND_FRAMEWORK, $summary, $this->context($lines, $index));
+            if (preg_match($unsupported, $line, $match) === 1) {
+                $summary  = $this->code($match[1])." is out of support, and the build treats the warning as an error. ";
+                $summary .= "Retarget the project to a supported .NET version.";
+                return new DependencyFailure(".NET", "NETSDK1138", $kind, $summary, $this->context($lines, $index));
             }
 
-            if (preg_match('/\berror NETSDK1045: The current \.NET SDK does not support targeting (\.NET (?:Core )?\d+(?:\.\d+)*)/', $line, $match) === 1) {
-                $summary = "The workflow's .NET SDK is older than the target framework, {$this->code($match[1])}. Install a newer SDK (`actions/setup-dotnet`, `global.json`).";
-                return new DependencyFailure(".NET", "NETSDK1045", DependencyFailure::KIND_FRAMEWORK, $summary, $this->context($lines, $index));
+            if (preg_match($tooNew, $line, $match) === 1) {
+                $summary  = "The workflow's .NET SDK is older than the target framework, {$this->code($match[1])}. ";
+                $summary .= "Install a newer SDK (`actions/setup-dotnet`, `global.json`).";
+                return new DependencyFailure(".NET", "NETSDK1045", $kind, $summary, $this->context($lines, $index));
             }
         }
 

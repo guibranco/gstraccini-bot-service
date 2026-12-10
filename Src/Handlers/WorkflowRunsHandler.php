@@ -85,7 +85,8 @@ class WorkflowRunsHandler implements IHandler
         $values["kind"]     = ($result["kind"] ?? "none");
         $values["outcome"]  = ($result["reason"] ?? implode(", ", $outcomes));
         $values["notified"] = count($result["notified"]);
-        $logStream?->info('Workflow run {run} of {repo} ({workflow}) failed ({kind}): {outcome}', $values, "workflow_runs");
+        $message = 'Workflow run {run} of {repo} ({workflow}) failed ({kind}): {outcome}';
+        $logStream?->info($message, $values, "workflow_runs");
 
     }//end handleItem()
 

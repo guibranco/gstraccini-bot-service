@@ -15,6 +15,17 @@ class DependencyFailureDetectorTest extends TestCase
     /** The folder of the real job logs used as fixtures. */
     private const FIXTURES = __DIR__."/Fixtures/WorkflowLogs/";
 
+    /** The real job log of GuilhermeStracini/POC-dotnet-source-generator#184. */
+    private const FRAMEWORK_LOG = "dotnet-unsupported-framework-poc-dotnet-source-generator-184.log";
+
+    /** The projects of that log, both on net8.0. */
+    private const SRC_PROJECT = "Src/POCSourceGenerator/POCSourceGenerator.csproj";
+
+    private const TEST_PROJECT = "Tests/POCSourceGenerator.Tests/POCSourceGenerator.Tests.csproj";
+
+    /** Why the linter flags net8.0. */
+    private const NET8_EOL = ".NET 8.0 reached end of support on 2026-11-10";
+
     /** What both real ERESOLVE logs (typescript 6 → 7 Dependabot bumps) come down to. */
     private const TYPESCRIPT_SUMMARY = "`typescript@7.0.2` is installed, but `typescript-eslint@8.74.0` requires `typescript@>=4.8.4 <6.1.0` (peer dependency).";
 
@@ -108,21 +119,21 @@ class DependencyFailureDetectorTest extends TestCase
      */
     public function testExplainsLinterUnsupportedFramework(): void
     {
-        $failure = $this->detector->detect(file_get_contents(self::FIXTURES."dotnet-unsupported-framework-poc-dotnet-source-generator-184.log"));
+        $failure = $this->detector->detect(file_get_contents(self::FIXTURES.self::FRAMEWORK_LOG));
 
         $this->assertNotNull($failure);
         $this->assertSame(".NET", $failure->ecosystem);
         $this->assertSame("UNSUPPORTED_TARGET_FRAMEWORK", $failure->code);
         $this->assertSame(DependencyFailure::KIND_FRAMEWORK, $failure->kind);
         $this->assertSame(
-            "Out-of-support target framework: `net8.0` (.NET 8.0 reached end of support on 2026-11-10) in "
-            ."`Src/POCSourceGenerator/POCSourceGenerator.csproj`, `Tests/POCSourceGenerator.Tests/POCSourceGenerator.Tests.csproj`. "
+            "Out-of-support target framework: `net8.0` (".self::NET8_EOL.") in "
+            ."`".self::SRC_PROJECT."`, `".self::TEST_PROJECT."`. "
             ."Retarget the project(s) to a supported .NET version.",
             $failure->summary
         );
         $this->assertSame([
-            "❌ Src/POCSourceGenerator/POCSourceGenerator.csproj:4  net8.0  — .NET 8.0 reached end of support on 2026-11-10",
-            "❌ Tests/POCSourceGenerator.Tests/POCSourceGenerator.Tests.csproj:3  net8.0  — .NET 8.0 reached end of support on 2026-11-10",
+            "❌ ".self::SRC_PROJECT.":4  net8.0  — ".self::NET8_EOL,
+            "❌ ".self::TEST_PROJECT.":3  net8.0  — ".self::NET8_EOL,
         ], $failure->excerpt);
 
     }//end testExplainsLinterUnsupportedFramework()
@@ -137,7 +148,7 @@ class DependencyFailureDetectorTest extends TestCase
     {
         $log  = "Detected target frameworks:\n";
         $log .= "  ❌ App/App.csproj:4  net8.0  — .NET 8.0 reached end of support on 2026-11-10\n";
-        $log .= "##[warning].NET 8.0 reached end of support on 2026-11-10. Upgrade the project to a supported framework.\n";
+        $log .= "##[warning]".self::NET8_EOL.". Upgrade the project to a supported framework.\n";
         $log .= "##[error]Process completed with exit code 1.\n";
 
         $this->assertNull($this->detector->detect($log));
@@ -154,12 +165,19 @@ class DependencyFailureDetectorTest extends TestCase
     {
         return [
             "NETSDK1138 as an error" => [
-                "/usr/share/dotnet/sdk/9.0.100/Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.EolTargetFrameworks.targets(32,5): error NETSDK1138: The target framework 'net6.0' is out of support and will not receive security updates in the future. [/src/App/App.csproj]",
+                "/usr/share/dotnet/sdk/9.0.100/Sdks/Microsoft.NET.Sdk/targets/"
+                ."Microsoft.NET.EolTargetFrameworks.targets(32,5): "
+                ."error NETSDK1138: The target framework 'net6.0' is out of support "
+                ."and will not receive security updates in the future. [/src/App/App.csproj]",
                 "NETSDK1138",
                 "`net6.0` is out of support, and the build treats the warning as an error.",
             ],
             "NETSDK1045"             => [
-                "/usr/share/dotnet/sdk/8.0.404/Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.TargetFrameworkInference.targets(166,5): error NETSDK1045: The current .NET SDK does not support targeting .NET 10.0.  Either target .NET 8.0 or lower, or use a version of the .NET SDK that supports .NET 10.0. [/src/App/App.csproj]",
+                "/usr/share/dotnet/sdk/8.0.404/Sdks/Microsoft.NET.Sdk/targets/"
+                ."Microsoft.NET.TargetFrameworkInference.targets(166,5): "
+                ."error NETSDK1045: The current .NET SDK does not support targeting .NET 10.0.  "
+                ."Either target .NET 8.0 or lower, "
+                ."or use a version of the .NET SDK that supports .NET 10.0. [/src/App/App.csproj]",
                 "NETSDK1045",
                 "The workflow's .NET SDK is older than the target framework, `.NET 10.0`.",
             ],

@@ -74,8 +74,13 @@ class DependencyFailureCommentBuilder
      *
      * @return string
      */
-    public function buildFailure(int $workflowId, string $workflowName, string $runUrl, string $headSha, array $failedJobs): string
-    {
+    public function buildFailure(
+        int $workflowId,
+        string $workflowName,
+        string $runUrl,
+        string $headSha,
+        array $failedJobs
+    ): string {
         $shortSha = substr($headSha, 0, 7);
         $workflow = $this->inline($workflowName);
 
@@ -262,7 +267,8 @@ class DependencyFailureCommentBuilder
             return "The workflow can't pass until the projects target a framework the build supports.";
         }
 
-        return "A dependency bot update can't pass until this is resolved: update the packages that hold it back, or ignore this version.";
+        return "A dependency bot update can't pass until this is resolved: "
+            ."update the packages that hold it back, or ignore this version.";
 
     }//end advice()
 
