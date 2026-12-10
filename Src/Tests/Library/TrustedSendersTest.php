@@ -62,8 +62,6 @@ class InMemoryTrustedSenders extends TrustedSenders
  */
 class TrustedSendersTest extends TestCase
 {
-
-
     /**
      * Valid GitHub logins.
      *
