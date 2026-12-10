@@ -20,11 +20,14 @@ class DependencyFailureCommentBuilder
     /** The longest fallback comment, under GitHub's 65,536-character limit with room to spare. */
     private const FAILURE_BODY_MAX_LENGTH = 60000;
 
-    /** Characters kept back from the excerpts for the list of the jobs whose log wasn't read. */
-    private const LISTED_JOBS_RESERVE = 6000;
+    /** Most characters kept back from the excerpts for the links to the jobs whose log wasn't read. */
+    private const LISTED_JOBS_MAX_LENGTH = 20000;
 
-    /** Most jobs named in that list. */
-    private const MAX_LISTED_JOBS = 20;
+    /** Longest job, step or workflow name kept whole in the fallback comment. */
+    private const NAME_MAX_LENGTH = 200;
+
+    /** What a job gets instead of an excerpt that doesn't fit. */
+    private const EXCERPT_TOO_LONG = "The log excerpt is too long to show here: see the job.\n\n";
 
 
     /**
@@ -73,10 +76,13 @@ class DependencyFailureCommentBuilder
 
 
     /**
-     * The comment about a run that failed for a reason not recognised as a dependency problem. Every
-     * failed job is named and linked; the jobs whose log was read get its excerpt while the comment
-     * stays within FAILURE_BODY_MAX_LENGTH (GitHub refuses a comment over 65,536 characters), the
-     * others are listed after them, at most MAX_LISTED_JOBS.
+     * The comment about a run that failed for a reason not recognised as a dependency problem, at most
+     * FAILURE_BODY_MAX_LENGTH characters (GitHub refuses a comment over 65,536). Every part but the
+     * excerpts and the list of links has a bounded size (names are cut at NAME_MAX_LENGTH), so the
+     * budget is shared out in order: each job whose log was read gets its heading, the jobs whose
+     * log wasn't read get up to LISTED_JOBS_MAX_LENGTH for their links, and the excerpts get what is
+     * left, one by one. Links that don't fit are counted and pointed to the run's page, which lists
+     * every job.
      *
      * @param int                  $workflowId   The workflow.
      * @param string               $workflowName The workflow's name.
@@ -94,7 +100,7 @@ class DependencyFailureCommentBuilder
         array $failedJobs
     ): string {
         $shortSha = substr($headSha, 0, 7);
-        $workflow = $this->inline($workflowName);
+        $workflow = $this->name($workflowName);
 
         $footer  = "<sub>Taken from the job logs of {$shortSha}; no dependency problem was recognised in them. ";
         $footer .= "This comment is updated when the workflow fails again.</sub>\n";
@@ -103,6 +109,7 @@ class DependencyFailureCommentBuilder
         $body .= "### ❌ Workflow failed\n\n";
         $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha}:\n\n";
 
+        $read    = [];
         $notRead = [];
         foreach ($failedJobs as $job) {
             if ($job->log === WorkflowJobFailure::LOG_NOT_READ) {
@@ -110,15 +117,49 @@ class DependencyFailureCommentBuilder
                 continue;
             }
 
-            $used   = (mb_strlen($body) + mb_strlen($footer) + self::LISTED_JOBS_RESERVE);
-            $body  .= $this->describeFailedJob($job, (self::FAILURE_BODY_MAX_LENGTH - $used));
+            $read[] = $job;
         }
 
-        $body .= $this->listNotReadJobs($notRead);
+        // What every read job takes at least (heading and a one-line note), and the room for the links.
+        $reserved = 0;
+        foreach ($read as $job) {
+            $reserved += mb_strlen($this->failedJobHeading($job).self::EXCERPT_TOO_LONG);
+        }
+
+        $allLinks  = $this->listNotReadJobs($notRead, $runUrl, PHP_INT_MAX);
+        $reserved += min(self::LISTED_JOBS_MAX_LENGTH, mb_strlen($allLinks));
+
+        foreach ($read as $job) {
+            $reserved -= mb_strlen($this->failedJobHeading($job).self::EXCERPT_TOO_LONG);
+            $budget    = (self::FAILURE_BODY_MAX_LENGTH - mb_strlen($body) - mb_strlen($footer) - $reserved);
+            $body     .= $this->describeFailedJob($job, $budget);
+        }
+
+        $budget = (self::FAILURE_BODY_MAX_LENGTH - mb_strlen($body) - mb_strlen($footer));
+        $body  .= $this->listNotReadJobs($notRead, $runUrl, $budget);
 
         return $body.$footer;
 
     }//end buildFailure()
+
+
+    /**
+     * The heading of a failed job: its name, linked, and the step that failed.
+     *
+     * @param WorkflowJobFailure $job The job.
+     *
+     * @return string
+     */
+    private function failedJobHeading(WorkflowJobFailure $job): string
+    {
+        $text = "#### {$this->jobLink($job->jobName, $job->jobUrl, true)}";
+        if ($job->stepName !== null) {
+            $text .= " › {$this->name($job->stepName)}";
+        }
+
+        return $text."\n\n";
+
+    }//end failedJobHeading()
 
 
     /**
@@ -131,12 +172,7 @@ class DependencyFailureCommentBuilder
      */
     private function describeFailedJob(WorkflowJobFailure $job, int $budget): string
     {
-        $text = "#### {$this->jobLink($job->jobName, $job->jobUrl, true)}";
-        if ($job->stepName !== null) {
-            $text .= " › {$this->inline($job->stepName)}";
-        }
-
-        $text .= "\n\n";
+        $text = $this->failedJobHeading($job);
         if ($job->log === WorkflowJobFailure::LOG_MISSING) {
             return $text."The job's log can't be read any more.\n\n";
         }
@@ -151,7 +187,7 @@ class DependencyFailureCommentBuilder
         $details .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
         $details .= "</details>\n\n";
         if (mb_strlen($text.$details) > $budget) {
-            return $text."The log excerpt is too long to show here: see the job.\n\n";
+            return $text.self::EXCERPT_TOO_LONG;
         }
 
         return $text.$details;
@@ -160,29 +196,46 @@ class DependencyFailureCommentBuilder
 
 
     /**
-     * The failed jobs whose log wasn't read, as one line of links, at most MAX_LISTED_JOBS.
+     * The failed jobs whose log wasn't read, as one line of links, as many as fit the budget; the
+     * others are counted and pointed to the run's page.
      *
-     * @param WorkflowJobFailure[] $jobs The jobs.
+     * @param WorkflowJobFailure[] $jobs   The jobs.
+     * @param string               $runUrl The run's page on GitHub.
+     * @param int                  $budget The characters the line may take.
      *
-     * @return string
+     * @return string Empty when there is no such job.
      */
-    private function listNotReadJobs(array $jobs): string
+    private function listNotReadJobs(array $jobs, string $runUrl, int $budget): string
     {
         if (empty($jobs) === true) {
             return "";
         }
 
+        $intro = sprintf("%d more job(s) failed, whose logs weren't read: ", count($jobs));
+        // The longest ending: the count of the jobs left out and the link to the run.
+        $rest  = sprintf(", and %d more on the [run's page](%s).\n\n", count($jobs), $runUrl);
         $links = [];
-        foreach (array_slice($jobs, 0, self::MAX_LISTED_JOBS) as $job) {
-            $links[] = $this->jobLink($job->jobName, $job->jobUrl, false);
+        $used  = (mb_strlen($intro) + mb_strlen($rest));
+        foreach ($jobs as $job) {
+            $link = $this->jobLink($job->jobName, $job->jobUrl, false);
+            if ($used + mb_strlen($link) + 2 > $budget) {
+                break;
+            }
+
+            $links[] = $link;
+            $used   += (mb_strlen($link) + 2);
         }
 
-        $text = sprintf("%d more job(s) failed, whose logs weren't read: %s", count($jobs), implode(", ", $links));
-        if (count($jobs) > self::MAX_LISTED_JOBS) {
-            $text .= sprintf(" and %d more", (count($jobs) - self::MAX_LISTED_JOBS));
+        $left = (count($jobs) - count($links));
+        if ($left === 0) {
+            return $intro.implode(", ", $links).".\n\n";
         }
 
-        return $text.".\n\n";
+        if (empty($links) === true) {
+            return $intro.sprintf("see the [run's page](%s).\n\n", $runUrl);
+        }
+
+        return $intro.implode(", ", $links).sprintf(", and %d more on the [run's page](%s).\n\n", $left, $runUrl);
 
     }//end listNotReadJobs()
 
@@ -198,7 +251,7 @@ class DependencyFailureCommentBuilder
      */
     private function jobLink(string $name, string $url, bool $bold): string
     {
-        $text = $this->inline($name);
+        $text = $this->name($name);
         if ($bold === true) {
             $text = "**{$text}**";
         }
@@ -210,6 +263,26 @@ class DependencyFailureCommentBuilder
         return "[{$text}]({$url})";
 
     }//end jobLink()
+
+
+    /**
+     * A job, step or workflow name for the fallback comment: cut at NAME_MAX_LENGTH, then made safe
+     * inside its Markdown.
+     *
+     * @param string $value The name.
+     *
+     * @return string
+     */
+    private function name(string $value): string
+    {
+        $value = preg_replace('/\s+/', ' ', trim($value));
+        if (mb_strlen($value) > self::NAME_MAX_LENGTH) {
+            $value = mb_substr($value, 0, self::NAME_MAX_LENGTH)."…";
+        }
+
+        return $this->inline($value);
+
+    }//end name()
 
 
     /**
