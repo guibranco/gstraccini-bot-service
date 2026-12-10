@@ -11,10 +11,12 @@ use GuiBranco\GStracciniBot\Library\LogContext;
  * `github_workflow_runs`, shared by the HTTP entry point
  * (Src/workflowRuns.php) and the queue worker (Src/Workers/workflowRuns.php).
  *
- * A run that completed with a failure has its job logs read, and when they
- * show a dependency problem (an npm peer conflict, a lockfile out of sync, a
- * NuGet downgrade, …) its open pull requests get a comment explaining it,
- * and a "📦 Dependency problem" notification for the website/portal.
+ * A run that completed with a failure has its job logs read, and its open
+ * pull requests get a comment. When the logs show a dependency problem (an
+ * npm peer conflict, a lockfile out of sync, a NuGet downgrade, an
+ * out-of-support .NET target framework, …) the comment explains it, with a
+ * "📦 Dependency problem" notification for the website/portal; otherwise it
+ * lists the failed jobs and the lines of their logs that show why.
  * Every other run is only marked as processed.
  */
 class WorkflowRunsHandler implements IHandler
@@ -80,9 +82,11 @@ class WorkflowRunsHandler implements IHandler
 
         $values             = $context->toArray();
         $values["findings"] = $result["findings"];
+        $values["kind"]     = ($result["kind"] ?? "none");
         $values["outcome"]  = ($result["reason"] ?? implode(", ", $outcomes));
         $values["notified"] = count($result["notified"]);
-        $logStream?->info('Workflow run {run} of {repo} ({workflow}) failed: {outcome}', $values, "workflow_runs");
+        $message = 'Workflow run {run} of {repo} ({workflow}) failed ({kind}): {outcome}';
+        $logStream?->info($message, $values, "workflow_runs");
 
     }//end handleItem()
 
