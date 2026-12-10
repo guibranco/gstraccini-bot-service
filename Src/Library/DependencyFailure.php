@@ -15,6 +15,9 @@ class DependencyFailure
     /** The packages were installed, but the build or the tests could not load one. */
     public const KIND_BUILD = "build";
 
+    /** A project targets a framework the build can't or won't use (out of support, or newer than the SDK). */
+    public const KIND_FRAMEWORK = "framework";
+
 
     /**
      * Creates the finding.

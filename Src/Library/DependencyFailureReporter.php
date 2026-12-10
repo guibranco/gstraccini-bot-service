@@ -3,10 +3,12 @@
 namespace GuiBranco\GStracciniBot\Library;
 
 /**
- * Comments on the open pull requests of a failed workflow run when its job
+ * Comments on the open pull requests of a failed workflow run. When its job
  * logs show it failed because of a dependency (see DependencyFailureDetector),
- * and logs a "📦 Dependency problem" notification for each of them, which the
- * website/portal shows.
+ * the comment explains it and a "📦 Dependency problem" notification is logged
+ * for each pull request, which the website/portal shows. Otherwise the comment
+ * lists the failed jobs with the lines of their logs that show why, and no
+ * notification is logged. Both kinds share the workflow's comment.
  *
  * A run on a commit that is no longer the pull request's head is still
  * reported when the workflow hasn't run on the new head: a merge of the base
@@ -15,6 +17,12 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 class DependencyFailureReporter
 {
+    /** The comment explains a dependency problem. */
+    public const KIND_DEPENDENCY = "dependency";
+
+    /** The comment lists the failed jobs, no dependency problem being recognised. */
+    public const KIND_FAILURE = "failure";
+
     /**
      * Finds the failed jobs and reads their logs.
      *
@@ -75,10 +83,10 @@ class DependencyFailureReporter
      * @param int|null $pullRequestNumber The pull request the webhook named, if any.
      * @param int|null $installationId    The GitHub App installation; without it, no notification is logged.
      *
-     * @return array{findings: int, pullRequests: array<int, string>, notified: int[], reason: ?string} How many
-     *               jobs failed because of a dependency, what was done on each pull request (a BotCommentUpserter
-     *               outcome, or why it was skipped), the pull requests a notification was logged for and, when
-     *               nothing was looked at, why.
+     * @return array{findings: int, kind: ?string, pullRequests: array<int, string>, notified: int[], reason: ?string}
+     *               How many jobs failed because of a dependency, which comment was posted (KIND_DEPENDENCY or
+     *               KIND_FAILURE), what was done on each pull request (a BotCommentUpserter outcome, or why it was
+     *               skipped), the pull requests a notification was logged for and, when nothing was posted, why.
      *
      * @throws \GuiBranco\Pancake\RequestException When GitHub can't be read.
      * @throws GitHubRequestException When GitHub refuses the comment.
@@ -87,6 +95,7 @@ class DependencyFailureReporter
     {
         $result = [
             "findings"     => 0,
+            "kind"         => null,
             "pullRequests" => [],
             "notified"     => [],
             "reason"       => null,
@@ -111,21 +120,18 @@ class DependencyFailureReporter
             return $result;
         }
 
-        $findings = $this->inspector->inspect($token, $repoPrefix, $runId, (int) $run->run_attempt);
-        $result["findings"] = count($findings);
-        if (empty($findings) === true) {
-            $result["reason"] = "no job failed because of a dependency";
+        $inspection = $this->inspector->inspect($token, $repoPrefix, $runId, (int) $run->run_attempt);
+        $result["findings"] = count($inspection->dependencyFailures);
+
+        [$owner, $repo] = explode("/", substr($repoPrefix, strlen("repos/")), 2);
+        $comment        = $this->comment($run, $inspection, $owner, $repo);
+        if ($comment === null) {
+            $result["reason"] = "no failed job to report";
             return $result;
         }
 
-        $workflowId = (int) $run->workflow_id;
-        $body       = $this->builder->build($workflowId, (string) $run->name, (string) $run->html_url, (string) $run->head_sha, $findings);
-        $marker     = $this->builder->marker($workflowId);
-
-        [$owner, $repo] = explode("/", substr($repoPrefix, strlen("repos/")), 2);
-        $commitUrl      = "https://github.com/{$owner}/{$repo}/commit/{$run->head_sha}";
-        $title          = $this->builder->notificationTitle((string) $run->name);
-        $message        = $this->builder->notificationMessage((string) $run->name, (string) $run->html_url, $commitUrl, (string) $run->head_sha, $findings);
+        $result["kind"] = $comment["kind"];
+        $marker         = $this->builder->marker((int) $run->workflow_id);
 
         foreach ($numbers as $number) {
             $pullRequest = $this->pullRequest($token, $repoPrefix, $number);
@@ -136,9 +142,13 @@ class DependencyFailureReporter
             }
 
             $commentsUrl = "{$repoPrefix}/issues/{$number}/comments";
-            $result["pullRequests"][$number] = $this->upserter->upsert($token, $commentsUrl, $repoPrefix, $marker, $body);
+            $result["pullRequests"][$number] = $this->upserter->upsert($token, $commentsUrl, $repoPrefix, $marker, $comment["body"]);
 
-            if ($installationId !== null && $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $title, $message) === true) {
+            // Only a dependency problem is a notification: any other failure is the pull request's own business.
+            if ($comment["notification"] !== null
+                && $installationId !== null
+                && $this->notifier->notify($owner, $repo, $installationId, $pullRequest, $comment["notification"]["title"], $comment["notification"]["message"]) === true
+            ) {
                 $result["notified"][] = $number;
             }
         }
@@ -146,6 +156,51 @@ class DependencyFailureReporter
         return $result;
 
     }//end report()
+
+
+    /**
+     * The comment to post about the run: the dependency problems its logs show, otherwise its failed jobs.
+     *
+     * @param object                $run        The workflow run.
+     * @param WorkflowRunInspection $inspection What its logs show.
+     * @param string                $owner      The repository's owner.
+     * @param string                $repo       The repository's name.
+     *
+     * @return array{kind: string, body: string, notification: ?array{title: string, message: string}}|null
+     *               Null when no job failed (cancelled or skipped only).
+     */
+    private function comment(object $run, WorkflowRunInspection $inspection, string $owner, string $repo): ?array
+    {
+        $workflowId = (int) $run->workflow_id;
+        $name       = (string) $run->name;
+        $runUrl     = (string) $run->html_url;
+        $headSha    = (string) $run->head_sha;
+        $findings   = $inspection->dependencyFailures;
+
+        if (empty($findings) === false) {
+            $commitUrl = "https://github.com/{$owner}/{$repo}/commit/{$headSha}";
+
+            return [
+                "kind"         => self::KIND_DEPENDENCY,
+                "body"         => $this->builder->build($workflowId, $name, $runUrl, $headSha, $findings),
+                "notification" => [
+                    "title"   => $this->builder->notificationTitle($name),
+                    "message" => $this->builder->notificationMessage($name, $runUrl, $commitUrl, $headSha, $findings),
+                ],
+            ];
+        }
+
+        if (empty($inspection->failedJobs) === true) {
+            return null;
+        }
+
+        return [
+            "kind"         => self::KIND_FAILURE,
+            "body"         => $this->builder->buildFailure($workflowId, $name, $runUrl, $headSha, $inspection->failedJobs),
+            "notification" => null,
+        ];
+
+    }//end comment()
 
 
     /**

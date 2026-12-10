@@ -201,21 +201,102 @@ class DependencyFailureReporterTest extends TestCase
 
 
     /**
-     * A job that failed for another reason gets no comment.
+     * A job that failed for another reason gets the fallback comment: the failed job and step,
+     * with the lines that led to the error, and no notification.
      *
      * @return void
      */
-    public function testNoCommentWhenTheFailureIsNotADependency(): void
+    public function testFallsBackToTheFailedJobsWhenTheFailureIsNotADependency(): void
     {
-        $this->failedRun("failure", "FAIL src/App.test.tsx\n##[error]Process completed with exit code 1.\n");
+        $this->failedRun("failure", "FAIL src/App.test.tsx\n  Expected: 2, Received: 3\n##[error]Process completed with exit code 1.\n");
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame(0, $result["findings"]);
+        $this->assertSame(DependencyFailureReporter::KIND_FAILURE, $result["kind"]);
+        $this->assertNull($result["reason"]);
+        $this->assertSame([1 => BotCommentUpserter::CREATED], $result["pullRequests"]);
+        $this->assertSame([], $result["notified"]);
+        $this->assertSame([], $this->notifications->unread);
+
+        $comment = $this->github->posted()[0];
+        $this->assertStringStartsWith((new DependencyFailureCommentBuilder())->marker(self::WORKFLOW_ID), $comment);
+        $this->assertStringContainsString("### ❌ Workflow failed", $comment);
+        $this->assertStringContainsString("[Build and Test on Pull Request](https://github.com/owner/repo/actions/runs/".self::RUN_ID.") workflow failed on aead4f6", $comment);
+        $this->assertStringContainsString("**Build and Test**", $comment);
+        $this->assertStringContainsString("› Install dependencies", $comment);
+        $this->assertStringContainsString("FAIL src/App.test.tsx\n  Expected: 2, Received: 3\nError: Process completed with exit code 1.", $comment);
+        $this->assertStringNotContainsString("📦", $comment);
+
+    }//end testFallsBackToTheFailedJobsWhenTheFailureIsNotADependency()
+
+
+    /**
+     * A failed job whose log is gone is still listed by the fallback comment.
+     *
+     * @return void
+     */
+    public function testFallbackListsAJobWhoseLogIsGone(): void
+    {
+        $this->failedRun();
+        $this->github->fail("actions/jobs/".self::JOB_ID."/logs", 410);
         $this->pullRequest();
 
         $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
 
-        $this->assertSame("no job failed because of a dependency", $result["reason"]);
+        $this->assertSame(DependencyFailureReporter::KIND_FAILURE, $result["kind"]);
+        $this->assertStringContainsString("The job's log can't be read any more.", $this->github->posted()[0]);
+
+    }//end testFallbackListsAJobWhoseLogIsGone()
+
+
+    /**
+     * An out-of-support target framework, as the CSharpier linter action fails on it
+     * (GuilhermeStracini/POC-dotnet-source-generator#184), is explained as a dependency problem.
+     *
+     * @return void
+     */
+    public function testExplainsAnUnsupportedTargetFramework(): void
+    {
+        $this->failedRun("failure", file_get_contents(__DIR__."/Fixtures/WorkflowLogs/dotnet-unsupported-framework-poc-dotnet-source-generator-184.log"));
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1, self::INSTALLATION_ID);
+
+        $this->assertSame(1, $result["findings"]);
+        $this->assertSame(DependencyFailureReporter::KIND_DEPENDENCY, $result["kind"]);
+        $this->assertSame([1], $result["notified"]);
+
+        $comment = $this->github->posted()[0];
+        $this->assertStringContainsString(".NET `UNSUPPORTED_TARGET_FRAMEWORK` while checking the target framework", $comment);
+        $this->assertStringContainsString("`net8.0` (.NET 8.0 reached end of support on 2026-11-10)", $comment);
+        $this->assertStringContainsString("The workflow can't pass until the projects target a framework the build supports.", $comment);
+        $this->assertStringNotContainsString("A dependency bot update can't pass", $comment);
+
+    }//end testExplainsAnUnsupportedTargetFramework()
+
+
+    /**
+     * A failure after a dependency problem replaces the workflow's comment instead of adding another one.
+     *
+     * @return void
+     */
+    public function testTheFallbackUpdatesTheWorkflowsComment(): void
+    {
+        $marker = (new DependencyFailureCommentBuilder())->marker(self::WORKFLOW_ID);
+        $this->github->comments(1, [["id" => 555, "user" => ["type" => "Bot"], "body" => "{$marker}\n### 📦 Dependency problem\n"]]);
+        $this->github->answer("issues/comments/555", "{}");
+        $this->failedRun("failure", "##[error]Process completed with exit code 1.\n");
+        $this->pullRequest();
+
+        $result = $this->reporter->report(FakeGitHub::TOKEN, self::REPO, self::RUN_ID, 1);
+
+        $this->assertSame([1 => BotCommentUpserter::UPDATED], $result["pullRequests"]);
+        $this->assertContains("PATCH ".FakeGitHub::TOKEN." ".self::REPO."/issues/comments/555", $this->github->requests());
         $this->assertSame([], $this->github->posted());
 
-    }//end testNoCommentWhenTheFailureIsNotADependency()
+    }//end testTheFallbackUpdatesTheWorkflowsComment()
 
 
     /**

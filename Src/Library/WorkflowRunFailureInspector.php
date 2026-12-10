@@ -4,7 +4,8 @@ namespace GuiBranco\GStracciniBot\Library;
 
 /**
  * Goes through the failed jobs of a workflow run and reads their logs, to
- * find the ones that failed because of a dependency.
+ * find the ones that failed because of a dependency, and to keep the lines
+ * that show why each one failed, for when none did.
  *
  * GitHub serves a job's log from `actions/jobs/{id}/logs` as a redirect to a
  * plain-text download, which the request client follows.
@@ -40,58 +41,85 @@ class WorkflowRunFailureInspector
      */
     private WorkflowLogStepSlicer $slicer;
 
+    /**
+     * Picks the lines that show why a job failed.
+     *
+     * @var WorkflowLogExcerpt
+     */
+    private WorkflowLogExcerpt $excerpt;
+
 
     /**
      * Sets up the inspector.
      *
      * @param DependencyFailureDetector|null $detector Reads the logs.
      * @param WorkflowLogStepSlicer|null     $slicer   Keeps the lines of the failed step.
+     * @param WorkflowLogExcerpt|null        $excerpt  Picks the lines that show why a job failed.
      */
-    public function __construct(?DependencyFailureDetector $detector = null, ?WorkflowLogStepSlicer $slicer = null)
+    public function __construct(?DependencyFailureDetector $detector = null, ?WorkflowLogStepSlicer $slicer = null, ?WorkflowLogExcerpt $excerpt = null)
     {
         $this->detector = ($detector ?? new DependencyFailureDetector());
         $this->slicer   = ($slicer ?? new WorkflowLogStepSlicer());
+        $this->excerpt  = ($excerpt ?? new WorkflowLogExcerpt());
 
     }//end __construct()
 
 
     /**
-     * Finds the failed jobs of a run attempt that failed because of a dependency.
+     * Reads the logs of the failed jobs of a run attempt.
      *
      * @param string $token      The installation token.
      * @param string $repoPrefix The repository's API path, `repos/{owner}/{repo}`.
      * @param int    $runId      The workflow run.
      * @param int    $attempt    The run attempt.
      *
-     * @return WorkflowJobDependencyFailure[] One per job whose log shows a dependency problem.
+     * @return WorkflowRunInspection The jobs that failed because of a dependency, and every failed job.
      *
      * @throws \GuiBranco\Pancake\RequestException When the jobs can't be listed.
      */
-    public function inspect(string $token, string $repoPrefix, int $runId, int $attempt): array
+    public function inspect(string $token, string $repoPrefix, int $runId, int $attempt): WorkflowRunInspection
     {
-        $findings = [];
+        $dependencyFailures = [];
+        $failedJobs         = [];
         foreach ($this->failedJobs($token, $repoPrefix, $runId, $attempt) as $job) {
-            $finding = $this->inspectJob($token, $repoPrefix, $job);
-            if ($finding !== null) {
-                $findings[] = $finding;
+            $step     = $this->failedStep($job);
+            $stepName = null;
+            if ($step !== null) {
+                $stepName = (string) $step->name;
+            }
+
+            $jobName = (string) ($job->name ?? "job {$job->id}");
+            $jobUrl  = (string) ($job->html_url ?? "");
+            $log     = $this->stepLog($token, $repoPrefix, $job, $step);
+            if ($log === null) {
+                $failedJobs[] = new WorkflowJobFailure($jobName, $jobUrl, $stepName, []);
+                continue;
+            }
+
+            $failedJobs[] = new WorkflowJobFailure($jobName, $jobUrl, $stepName, $this->excerpt->extract($log));
+
+            $failure = $this->detector->detect($log);
+            if ($failure !== null) {
+                $dependencyFailures[] = new WorkflowJobDependencyFailure($jobName, $jobUrl, $stepName, $failure);
             }
         }
 
-        return $findings;
+        return new WorkflowRunInspection($dependencyFailures, $failedJobs);
 
     }//end inspect()
 
 
     /**
-     * Reads the log of a failed job.
+     * The log of a failed job, cut down to its failed step when GitHub says which one it is.
      *
-     * @param string $token      The installation token.
-     * @param string $repoPrefix The repository's API path.
-     * @param object $job        The job, as the jobs listing returns it.
+     * @param string      $token      The installation token.
+     * @param string      $repoPrefix The repository's API path.
+     * @param object      $job        The job, as the jobs listing returns it.
+     * @param object|null $step       Its failed step.
      *
-     * @return WorkflowJobDependencyFailure|null Null when the log can't be read or shows no dependency problem.
+     * @return string|null Null when the log is gone (expired, deleted).
      */
-    private function inspectJob(string $token, string $repoPrefix, object $job): ?WorkflowJobDependencyFailure
+    private function stepLog(string $token, string $repoPrefix, object $job, ?object $step): ?string
     {
         // A log that's gone (expired, deleted) is expected: it just can't be read. Any other error is not.
         $response = doRequestGitHubExpecting($token, "{$repoPrefix}/actions/jobs/{$job->id}/logs", "GET", self::MISSING_LOG_STATUSES);
@@ -101,30 +129,14 @@ class WorkflowRunFailureInspector
 
         $response->ensureSuccessStatus();
 
-        $step = $this->failedStep($job);
-        $log  = (string) $response->getBody();
+        $log = (string) $response->getBody();
         if ($step !== null) {
             $log = $this->slicer->slice($log, $step);
         }
 
-        $failure = $this->detector->detect($log);
-        if ($failure === null) {
-            return null;
-        }
+        return $log;
 
-        $stepName = null;
-        if ($step !== null) {
-            $stepName = (string) $step->name;
-        }
-
-        return new WorkflowJobDependencyFailure(
-            (string) ($job->name ?? "job {$job->id}"),
-            (string) ($job->html_url ?? ""),
-            $stepName,
-            $failure
-        );
-
-    }//end inspectJob()
+    }//end stepLog()
 
 
     /**

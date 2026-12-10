@@ -5,8 +5,9 @@ namespace GuiBranco\GStracciniBot\Library;
 /**
  * Reads the log of a failed workflow job and tells whether it failed because
  * of a dependency: packages that couldn't be resolved or installed (npm,
- * pnpm, Yarn, NuGet, Composer, pip), or a package the build or the tests
- * couldn't load once installed.
+ * pnpm, Yarn, NuGet, Composer, pip), a package the build or the tests
+ * couldn't load once installed, or a .NET target framework that is out of
+ * support or newer than the installed SDK.
  *
  * Only the error codes and messages each tool prints for a dependency problem
  * count: a failing test or a compiler error in the code itself is not one, so
@@ -64,7 +65,7 @@ class DependencyFailureDetector
     {
         $lines = $this->clean($log);
 
-        return ($this->detectNpm($lines) ?? $this->detectPnpm($lines) ?? $this->detectYarn($lines) ?? $this->detectNuGet($lines) ?? $this->detectComposer($lines) ?? $this->detectPip($lines) ?? $this->detectModuleResolution($lines));
+        return ($this->detectNpm($lines) ?? $this->detectPnpm($lines) ?? $this->detectYarn($lines) ?? $this->detectNuGet($lines) ?? $this->detectTargetFramework($lines) ?? $this->detectComposer($lines) ?? $this->detectPip($lines) ?? $this->detectModuleResolution($lines));
 
     }//end detect()
 
@@ -78,16 +79,7 @@ class DependencyFailureDetector
      */
     private function clean(string $log): array
     {
-        $log   = preg_replace('/^\xEF\xBB\xBF/', '', $log);
-        $lines = preg_split('/\r\n|\r|\n/', $log);
-        $clean = [];
-        foreach ($lines as $line) {
-            $line    = preg_replace('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/', '', $line);
-            $line    = preg_replace('/\x1B\[[0-9;]*[A-Za-z]/', '', $line);
-            $clean[] = rtrim($line);
-        }
-
-        return $clean;
+        return (new WorkflowLogExcerpt())->lines($log);
 
     }//end clean()
 
@@ -453,6 +445,98 @@ class DependencyFailureDetector
         return preg_match('/^(?:\.{1,2}\/|\/|[A-Za-z]:\\\\|~\/|@\/)/', $specifier) !== 1 && $specifier !== "." && $specifier !== "..";
 
     }//end isPackageName()
+
+
+    // ------------------------------------------------------------------ .NET target frameworks
+
+
+    /**
+     * A project that targets an out-of-support .NET framework, as guibranco/github-csharpier-linter-action
+     * reports it (one `❌ path:line  tfm  — reason` line per project, and an error annotation when its
+     * `frameworks-validation` is `error`; in `warning` mode the job doesn't fail on it), or as the .NET SDK
+     * does: NETSDK1138 treated as an error, or NETSDK1045 when the SDK is older than the target framework.
+     *
+     * @param string[] $lines The log lines.
+     *
+     * @return DependencyFailure|null
+     */
+    private function detectTargetFramework(array $lines): ?DependencyFailure
+    {
+        return ($this->detectLinterFrameworks($lines) ?? $this->detectSdkFramework($lines));
+
+    }//end detectTargetFramework()
+
+
+    /**
+     * The out-of-support frameworks guibranco/github-csharpier-linter-action failed the job on.
+     *
+     * @param string[] $lines The log lines.
+     *
+     * @return DependencyFailure|null
+     */
+    private function detectLinterFrameworks(array $lines): ?DependencyFailure
+    {
+        $failed   = false;
+        $projects = [];
+        $reasons  = [];
+        $excerpt  = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^##\[error\].+ reached end of support on .+\. Upgrade the project to a supported framework\.$/', $line) === 1
+                || str_contains($line, "One or more projects target an out-of-support .NET framework.") === true
+            ) {
+                $failed = true;
+                continue;
+            }
+
+            if (preg_match('/^\s*❌ (\S+):\d+\s+(\S+)\s+—\s+(.+)$/u', $line, $match) === 1) {
+                $projects[$match[2]][] = $match[1];
+                $reasons[$match[2]]    = $match[3];
+                $excerpt[]             = trim($line);
+            }
+        }
+
+        if ($failed === false || empty($projects) === true) {
+            return null;
+        }
+
+        $parts = [];
+        foreach ($projects as $framework => $paths) {
+            $paths   = array_values(array_unique($paths));
+            $parts[] = sprintf("%s (%s) in %s", $this->code($framework), rtrim($reasons[$framework], "."), implode(", ", array_map(fn ($path) => $this->code($path), $paths)));
+        }
+
+        $summary = "Out-of-support target framework: ".implode("; ", $parts).". Retarget the project(s) to a supported .NET version.";
+
+        return new DependencyFailure(".NET", "UNSUPPORTED_TARGET_FRAMEWORK", DependencyFailure::KIND_FRAMEWORK, $summary, $this->limit($excerpt));
+
+    }//end detectLinterFrameworks()
+
+
+    /**
+     * A target framework the .NET SDK refused: out of support with warnings as errors (NETSDK1138), or
+     * newer than the installed SDK (NETSDK1045).
+     *
+     * @param string[] $lines The log lines.
+     *
+     * @return DependencyFailure|null
+     */
+    private function detectSdkFramework(array $lines): ?DependencyFailure
+    {
+        foreach ($lines as $index => $line) {
+            if (preg_match("/\\berror NETSDK1138: The target framework '([^']+)' is out of support/", $line, $match) === 1) {
+                $summary = "{$this->code($match[1])} is out of support, and the build treats the warning as an error. Retarget the project to a supported .NET version.";
+                return new DependencyFailure(".NET", "NETSDK1138", DependencyFailure::KIND_FRAMEWORK, $summary, $this->context($lines, $index));
+            }
+
+            if (preg_match('/\berror NETSDK1045: The current \.NET SDK does not support targeting (\.NET (?:Core )?\d+(?:\.\d+)*)/', $line, $match) === 1) {
+                $summary = "The workflow's .NET SDK is older than the target framework, {$this->code($match[1])}. Install a newer SDK (`actions/setup-dotnet`, `global.json`).";
+                return new DependencyFailure(".NET", "NETSDK1045", DependencyFailure::KIND_FRAMEWORK, $summary, $this->context($lines, $index));
+            }
+        }
+
+        return null;
+
+    }//end detectSdkFramework()
 
 
     // ------------------------------------------------------------------ helpers

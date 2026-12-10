@@ -3,9 +3,11 @@
 namespace GuiBranco\GStracciniBot\Library;
 
 /**
- * Builds the pull request comment about a workflow run that failed because
- * of a dependency. There is one comment per workflow, found again by its
- * marker, so a later failure of the same workflow updates it.
+ * Builds the pull request comment about a failed workflow run: why it failed
+ * when it was because of a dependency, otherwise which jobs failed and the
+ * lines of their logs that show it. There is one comment per workflow, found
+ * again by its marker, so a later failure of the same workflow updates it,
+ * whichever kind it is.
  */
 class DependencyFailureCommentBuilder
 {
@@ -54,12 +56,62 @@ class DependencyFailureCommentBuilder
             $body .= $this->describe($finding);
         }
 
-        $body .= "<sub>Detected from the job logs of {$shortSha}. A dependency bot update can't pass until this is resolved: ";
-        $body .= "update the packages that hold it back, or ignore this version.</sub>\n";
+        $body .= "<sub>Detected from the job logs of {$shortSha}. {$this->advice($findings)}</sub>\n";
 
         return $body;
 
     }//end build()
+
+
+    /**
+     * The comment about a run that failed for a reason not recognised as a dependency problem.
+     *
+     * @param int                  $workflowId   The workflow.
+     * @param string               $workflowName The workflow's name.
+     * @param string               $runUrl       The run's page on GitHub.
+     * @param string               $headSha      The commit the run checked.
+     * @param WorkflowJobFailure[] $failedJobs   The failed jobs.
+     *
+     * @return string
+     */
+    public function buildFailure(int $workflowId, string $workflowName, string $runUrl, string $headSha, array $failedJobs): string
+    {
+        $shortSha = substr($headSha, 0, 7);
+        $workflow = $this->inline($workflowName);
+
+        $body  = $this->marker($workflowId)."\n";
+        $body .= "### ❌ Workflow failed\n\n";
+        $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha}:\n\n";
+
+        foreach ($failedJobs as $job) {
+            $where = "**{$this->inline($job->jobName)}**";
+            if ($job->jobUrl !== "") {
+                $where = "[{$where}]({$job->jobUrl})";
+            }
+
+            if ($job->stepName !== null) {
+                $where .= " › {$this->inline($job->stepName)}";
+            }
+
+            $body .= "#### {$where}\n\n";
+            if (empty($job->excerpt) === true) {
+                $body .= "The job's log can't be read any more.\n\n";
+                continue;
+            }
+
+            $excerpt = implode("\n", $job->excerpt);
+            $fence   = $this->fence($excerpt);
+            $body   .= "<details><summary>Log excerpt</summary>\n\n";
+            $body   .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
+            $body   .= "</details>\n\n";
+        }
+
+        $body .= "<sub>Taken from the job logs of {$shortSha}; no dependency problem was recognised in them. ";
+        $body .= "This comment is updated when the workflow fails again.</sub>\n";
+
+        return $body;
+
+    }//end buildFailure()
 
 
     /**
@@ -159,8 +211,7 @@ class DependencyFailureCommentBuilder
             }
         }
 
-        $text .= "Detected from the job logs of {$commit}. A dependency bot update can't pass until this is resolved: ";
-        $text .= "update the packages that hold it back, or ignore this version.";
+        $text .= "Detected from the job logs of {$commit}. {$this->advice($findings)}";
 
         return $text;
 
@@ -180,9 +231,40 @@ class DependencyFailureCommentBuilder
             return "loading a package";
         }
 
+        if ($failure->kind === DependencyFailure::KIND_FRAMEWORK) {
+            return "checking the target framework";
+        }
+
         return "installing packages";
 
     }//end kind()
+
+
+    /**
+     * What to do about the findings: retarget the projects when they're all about the target
+     * framework, otherwise sort out the packages.
+     *
+     * @param WorkflowJobDependencyFailure[] $findings The findings.
+     *
+     * @return string
+     */
+    private function advice(array $findings): string
+    {
+        $frameworkOnly = (empty($findings) === false);
+        foreach ($findings as $finding) {
+            if ($finding->failure->kind !== DependencyFailure::KIND_FRAMEWORK) {
+                $frameworkOnly = false;
+                break;
+            }
+        }
+
+        if ($frameworkOnly === true) {
+            return "The workflow can't pass until the projects target a framework the build supports.";
+        }
+
+        return "A dependency bot update can't pass until this is resolved: update the packages that hold it back, or ignore this version.";
+
+    }//end advice()
 
 
     /**
