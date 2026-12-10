@@ -12,6 +12,7 @@ use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
+use GuiBranco\GStracciniBot\Library\OwnerCredentials;
 use GuiBranco\GStracciniBot\Library\OwnerTokenResolver;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
 use GuiBranco\GStracciniBot\Library\PendingConfirmationTracker;
@@ -23,6 +24,7 @@ use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\ReviewEffortEstimator;
 use GuiBranco\GStracciniBot\Library\ReviewEffortLevels;
 use GuiBranco\GStracciniBot\Library\ReviewEffortReportBuilder;
+use GuiBranco\GStracciniBot\Library\TrustedSenders;
 use GuiBranco\GStracciniBot\Library\VersionBumpAnalyzer;
 use GuiBranco\GStracciniBot\Library\VersionBumpCommentBuilder;
 use GuiBranco\Pancake\Response;
@@ -92,6 +94,13 @@ class PullRequestsHandler implements IHandler
     private ?PendingConfirmationTracker $pendingConfirmations;
 
     /**
+     * Finds the senders the users of an installation trusted (portal / website settings).
+     *
+     * @var TrustedSenders
+     */
+    private TrustedSenders $trustedSenders;
+
+    /**
      * The diff of the pull request being processed, fetched once and shared by the checks that read it.
      *
      * @var Response|null
@@ -111,13 +120,15 @@ class PullRequestsHandler implements IHandler
      *
      * @param FeatureSettings|null            $featureSettings      Resolves the opt-in features; read from the database when null.
      * @param PendingConfirmationTracker|null $pendingConfirmations Tracks the pending confirmations (default: the database).
+     * @param TrustedSenders|null             $trustedSenders       Finds the user-trusted senders; read from the database when null.
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null)
     {
         $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
         $this->pendingConfirmations = $pendingConfirmations;
+        $this->trustedSenders       = ($trustedSenders ?? new TrustedSenders());
 
     }//end __construct()
 
@@ -456,13 +467,19 @@ class PullRequestsHandler implements IHandler
         $botLogin = "{$config->botName}[bot]";
         $botReviewed = in_array($botLogin, $reviewsLogins, true);
         $invokerReviewed = (count(array_intersect($reviewsLogins, $collaboratorsLogins)) > 0);
-        $autoReview = in_array($pullRequest->Sender, $config->pullRequests->autoReviewSubmitters, true);
+        $builtInReview = in_array($pullRequest->Sender, $config->pullRequests->autoReviewSubmitters, true);
+        $userTrusted = (($metadata["userTrustedSender"] ?? false) === true);
+        $autoReview = ($builtInReview || $userTrusted);
+        // A user-trusted sender gets the owner's approval only with the installation user's own token,
+        // never with the service-wide fallback secret.
+        $ownerMayApprove = ($builtInReview || ($userTrusted && ($metadata["ownerSource"] ?? null) === OwnerCredentials::SOURCE_DATABASE));
         $reviewState = [];
         $reviewState["collaborators"] = implode(", ", $collaboratorsLogins);
         $reviewState["reviewers"] = implode(", ", array_unique($reviewsLogins));
         $reviewState["bot_reviewed"] = $botReviewed;
         $reviewState["collaborator_reviewed"] = $invokerReviewed;
         $reviewState["auto_review_submitter"] = $autoReview;
+        $reviewState["user_trusted_sender"] = $userTrusted;
         $reviewState["sender"] = $pullRequest->Sender;
         $this->trace('debug', 'PR {repo}#{pr}: review state — bot reviewed {bot_reviewed}, collaborator reviewed {collaborator_reviewed}', $reviewState);
 
@@ -481,13 +498,15 @@ class PullRequestsHandler implements IHandler
             return [];
         }
 
-        if ($autoReview === true && $iAmTheOwner === true) {
+        $ownerApproved = false;
+        if ($autoReview === true && $iAmTheOwner === true && $ownerMayApprove === true) {
             $bodyMsg = "Automatically approved by {$metadata["botNameMarkdown"]}";
             $response = doRequestGitHub($metadata["userToken"], $metadata["reviewsUrl"], ["event" => "APPROVE", "body" => $bodyMsg], "POST");
+            $ownerApproved = true;
             $this->trace('info', 'PR {repo}#{pr}: auto-approved as owner for submitter {sender} (HTTP {status})', ["sender" => $pullRequest->Sender, "status" => $response->getStatusCode()]);
         }
 
-        if ($autoReview === true) {
+        if ($builtInReview === true || $ownerApproved === true) {
             return [];
         }
 
@@ -1088,6 +1107,32 @@ class PullRequestsHandler implements IHandler
     }
 
     /**
+     * Whether a user of the pull request's installation added its sender to their trusted senders.
+     * The built-in senders of the config are not looked up: they are trusted for everyone.
+     *
+     * @param object $pullRequest The pull request item being processed.
+     * @param object $config      The bot configuration.
+     *
+     * @return boolean
+     */
+    private function isUserTrustedSender($pullRequest, $config): bool
+    {
+        $sender = (string) $pullRequest->Sender;
+        if (TrustedSenders::contains($sender, TrustedSenders::builtIn($config)) === true) {
+            return false;
+        }
+
+        $trusted = $this->trustedSenders->isTrustedOnInstallation((int) $pullRequest->InstallationId, $sender);
+        if ($trusted === true) {
+            $this->trace('info', 'PR {repo}#{pr}: sender {sender} is a trusted sender of the installation', ["sender" => $sender]);
+        }
+
+        return $trusted;
+
+    }//end isUserTrustedSender()
+
+
+    /**
      * Creates metadata required for performing GitHub API requests.
      *
      * @param string $token The GitHub API token.
@@ -1111,6 +1156,8 @@ class PullRequestsHandler implements IHandler
             "token" => $token,
             "userToken" => $owner?->token,
             "ownerLogin" => $owner?->login,
+            "ownerSource" => $owner?->source,
+            "userTrustedSender" => $this->isUserTrustedSender($pullRequest, $config),
             "mergeComment" => "@depfu merge",
             "commentsUrl" => $repoPrefix . ISSUES . $pullRequest->Number . "/comments",
             "pullRequestUrl" => $repoPrefix . PULLS . $pullRequest->Number,
@@ -2104,7 +2151,7 @@ class PullRequestsHandler implements IHandler
     {
         global $logStream;
 
-        $isSenderAutoMerge = in_array($pullRequest->Sender, $config->pullRequests->autoMergeSubmitters);
+        $isSenderAutoMerge = (in_array($pullRequest->Sender, $config->pullRequests->autoMergeSubmitters) || ($metadata["userTrustedSender"] ?? false) === true);
         if ($pullRequestUpdated->auto_merge !== null || $isSenderAutoMerge === false) {
             $skipped = [];
             $skipped["already_enabled"] = ($pullRequestUpdated->auto_merge !== null);

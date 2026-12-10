@@ -35,6 +35,9 @@ RewriteRule ^user-settings/$ userSettings.php [NC,L]
 # Served with or without the trailing slash (no redirect, so a PUT body is never lost)
 RewriteRule ^(account-settings|repository-settings)/?$ featureSettings.php [NC,L]
 RewriteRule ^(account-settings|repository-settings)/([0-9]+)/?$ featureSettings.php [NC,L]
+# Served with or without the trailing slash (no redirect, so a POST body is never lost)
+RewriteRule ^trusted-senders/?$ trustedSenders.php [NC,L]
+RewriteRule ^trusted-senders/([^/]+)/?$ trustedSenders.php [NC,L]
 RewriteRule ^integrations/$ integrations.php [NC,L]
 RewriteRule ^integrations/([^/]+)/$ integrations.php [NC,L]
 RewriteRule ^auth/(login|login/verify-totp|login/verify-recovery|password|totp/setup|totp/enable|totp/disable|totp/status|recovery-codes/generate|password-reset/request|password-reset/verify)/$ auth.php [NC,L]

@@ -811,6 +811,100 @@ paths:
           description: Invalid body
         '404':
           description: The repository is not one of the user's installations
+  /trusted-senders:
+    get:
+      summary: List trusted pull request senders
+      description: >-
+        Returns the built-in senders (trusted for everyone) followed by the senders the signed-in user added.
+        Pull requests from these senders are automatically reviewed and merged once every check passes,
+        on the repositories of the user's installations.
+      operationId: getTrustedSenders
+      tags:
+        - Account
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Trusted senders
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrustedSender'
+    post:
+      summary: Add a trusted pull request sender
+      operationId: addTrustedSender
+      tags:
+        - Account
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login]
+              properties:
+                login:
+                  type: string
+                  description: A GitHub login; a GitHub App ends with [bot]
+                  example: renovate[bot]
+      responses:
+        '201':
+          description: Sender added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrustedSender'
+        '400':
+          description: Invalid login, or the limit of 50 senders was reached
+        '409':
+          description: The sender is already trusted (built in or already added)
+  /trusted-senders/{login}:
+    delete:
+      summary: Remove a trusted pull request sender
+      operationId: removeTrustedSender
+      tags:
+        - Account
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: login
+          in: path
+          required: true
+          description: The URL-encoded login, e.g. renovate%5Bbot%5D
+          schema:
+            type: string
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Sender removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '400':
+          description: Built-in senders can't be removed
+        '404':
+          description: The user did not add this sender
   /integrations/:
     get:
       summary: List integrations
@@ -1620,6 +1714,23 @@ components:
         requestVersionBump:
           type: boolean
           description: Ask for a version bump decision on feature pull requests without a +semver directive (opt-in, default false)
+    TrustedSender:
+      type: object
+      properties:
+        login:
+          type: string
+          example: renovate[bot]
+        avatarUrl:
+          type: string
+          format: uri
+        addedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: null for a built-in sender
+        builtIn:
+          type: boolean
+          description: Trusted for everyone by the service configuration; can't be removed
     RepositorySettings:
       type: object
       properties:
