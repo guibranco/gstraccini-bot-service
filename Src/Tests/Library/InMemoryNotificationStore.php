@@ -67,6 +67,28 @@ class InMemoryNotificationStore extends NotificationStore
 
 
     /**
+     * Drops the unread notification of the pull request with that type and title.
+     *
+     * @param string $pullRequestNodeId The pull request's node id.
+     * @param string $type              The notification type.
+     * @param string $title             The notification title.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database is down.
+     */
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    {
+        if ($this->databaseDown === true) {
+            throw new DatabaseException("Connection refused");
+        }
+
+        unset($this->unread["{$pullRequestNodeId}|{$type}|{$title}"]);
+
+    }//end deleteUnread()
+
+
+    /**
      * Keeps the user notification, replacing the unread one of the same user, type and title.
      *
      * @param UserNotification $notification The notification.

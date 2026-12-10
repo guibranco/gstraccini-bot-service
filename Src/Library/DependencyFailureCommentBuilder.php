@@ -3,9 +3,11 @@
 namespace GuiBranco\GStracciniBot\Library;
 
 /**
- * Builds the pull request comment about a workflow run that failed because
- * of a dependency. There is one comment per workflow, found again by its
- * marker, so a later failure of the same workflow updates it.
+ * Builds the pull request comment about a failed workflow run: why it failed
+ * when it was because of a dependency, otherwise which jobs failed and the
+ * lines of their logs that show it. There is one comment per workflow, found
+ * again by its marker, so a later failure of the same workflow updates it,
+ * whichever kind it is.
  */
 class DependencyFailureCommentBuilder
 {
@@ -14,6 +16,15 @@ class DependencyFailureCommentBuilder
 
     /** The largest notification message kept with its log excerpts (the notifications table keeps a TEXT). */
     private const NOTIFICATION_MAX_BYTES = 60000;
+
+    /** The longest fallback comment, under GitHub's 65,536-character limit with room to spare. */
+    private const FAILURE_BODY_MAX_LENGTH = 60000;
+
+    /** Characters kept back from the excerpts for the list of the jobs whose log wasn't read. */
+    private const LISTED_JOBS_RESERVE = 6000;
+
+    /** Most jobs named in that list. */
+    private const MAX_LISTED_JOBS = 20;
 
 
     /**
@@ -54,12 +65,151 @@ class DependencyFailureCommentBuilder
             $body .= $this->describe($finding);
         }
 
-        $body .= "<sub>Detected from the job logs of {$shortSha}. A dependency bot update can't pass until this is resolved: ";
-        $body .= "update the packages that hold it back, or ignore this version.</sub>\n";
+        $body .= "<sub>Detected from the job logs of {$shortSha}. {$this->advice($findings)}</sub>\n";
 
         return $body;
 
     }//end build()
+
+
+    /**
+     * The comment about a run that failed for a reason not recognised as a dependency problem. Every
+     * failed job is named and linked; the jobs whose log was read get its excerpt while the comment
+     * stays within FAILURE_BODY_MAX_LENGTH (GitHub refuses a comment over 65,536 characters), the
+     * others are listed after them, at most MAX_LISTED_JOBS.
+     *
+     * @param int                  $workflowId   The workflow.
+     * @param string               $workflowName The workflow's name.
+     * @param string               $runUrl       The run's page on GitHub.
+     * @param string               $headSha      The commit the run checked.
+     * @param WorkflowJobFailure[] $failedJobs   The failed jobs.
+     *
+     * @return string
+     */
+    public function buildFailure(
+        int $workflowId,
+        string $workflowName,
+        string $runUrl,
+        string $headSha,
+        array $failedJobs
+    ): string {
+        $shortSha = substr($headSha, 0, 7);
+        $workflow = $this->inline($workflowName);
+
+        $footer  = "<sub>Taken from the job logs of {$shortSha}; no dependency problem was recognised in them. ";
+        $footer .= "This comment is updated when the workflow fails again.</sub>\n";
+
+        $body  = $this->marker($workflowId)."\n";
+        $body .= "### ❌ Workflow failed\n\n";
+        $body .= "The [{$workflow}]({$runUrl}) workflow failed on {$shortSha}:\n\n";
+
+        $notRead = [];
+        foreach ($failedJobs as $job) {
+            if ($job->log === WorkflowJobFailure::LOG_NOT_READ) {
+                $notRead[] = $job;
+                continue;
+            }
+
+            $used   = (mb_strlen($body) + mb_strlen($footer) + self::LISTED_JOBS_RESERVE);
+            $body  .= $this->describeFailedJob($job, (self::FAILURE_BODY_MAX_LENGTH - $used));
+        }
+
+        $body .= $this->listNotReadJobs($notRead);
+
+        return $body.$footer;
+
+    }//end buildFailure()
+
+
+    /**
+     * One failed job of the fallback comment: its heading, and its log excerpt when it fits the budget.
+     *
+     * @param WorkflowJobFailure $job    The job.
+     * @param int                $budget The characters left for this job in the comment.
+     *
+     * @return string
+     */
+    private function describeFailedJob(WorkflowJobFailure $job, int $budget): string
+    {
+        $text = "#### {$this->jobLink($job->jobName, $job->jobUrl, true)}";
+        if ($job->stepName !== null) {
+            $text .= " › {$this->inline($job->stepName)}";
+        }
+
+        $text .= "\n\n";
+        if ($job->log === WorkflowJobFailure::LOG_MISSING) {
+            return $text."The job's log can't be read any more.\n\n";
+        }
+
+        if (empty($job->excerpt) === true) {
+            return $text."The failed step printed nothing.\n\n";
+        }
+
+        $excerpt  = implode("\n", $job->excerpt);
+        $fence    = $this->fence($excerpt);
+        $details  = "<details><summary>Log excerpt</summary>\n\n";
+        $details .= "{$fence}text\n{$excerpt}\n{$fence}\n\n";
+        $details .= "</details>\n\n";
+        if (mb_strlen($text.$details) > $budget) {
+            return $text."The log excerpt is too long to show here: see the job.\n\n";
+        }
+
+        return $text.$details;
+
+    }//end describeFailedJob()
+
+
+    /**
+     * The failed jobs whose log wasn't read, as one line of links, at most MAX_LISTED_JOBS.
+     *
+     * @param WorkflowJobFailure[] $jobs The jobs.
+     *
+     * @return string
+     */
+    private function listNotReadJobs(array $jobs): string
+    {
+        if (empty($jobs) === true) {
+            return "";
+        }
+
+        $links = [];
+        foreach (array_slice($jobs, 0, self::MAX_LISTED_JOBS) as $job) {
+            $links[] = $this->jobLink($job->jobName, $job->jobUrl, false);
+        }
+
+        $text = sprintf("%d more job(s) failed, whose logs weren't read: %s", count($jobs), implode(", ", $links));
+        if (count($jobs) > self::MAX_LISTED_JOBS) {
+            $text .= sprintf(" and %d more", (count($jobs) - self::MAX_LISTED_JOBS));
+        }
+
+        return $text.".\n\n";
+
+    }//end listNotReadJobs()
+
+
+    /**
+     * A job's name, linked to its page when there is one.
+     *
+     * @param string $name The job's name.
+     * @param string $url  The job's page, or "".
+     * @param bool   $bold Whether the name is in bold.
+     *
+     * @return string
+     */
+    private function jobLink(string $name, string $url, bool $bold): string
+    {
+        $text = $this->inline($name);
+        if ($bold === true) {
+            $text = "**{$text}**";
+        }
+
+        if ($url === "") {
+            return $text;
+        }
+
+        return "[{$text}]({$url})";
+
+    }//end jobLink()
 
 
     /**
@@ -159,8 +309,7 @@ class DependencyFailureCommentBuilder
             }
         }
 
-        $text .= "Detected from the job logs of {$commit}. A dependency bot update can't pass until this is resolved: ";
-        $text .= "update the packages that hold it back, or ignore this version.";
+        $text .= "Detected from the job logs of {$commit}. {$this->advice($findings)}";
 
         return $text;
 
@@ -180,9 +329,41 @@ class DependencyFailureCommentBuilder
             return "loading a package";
         }
 
+        if ($failure->kind === DependencyFailure::KIND_FRAMEWORK) {
+            return "checking the target framework";
+        }
+
         return "installing packages";
 
     }//end kind()
+
+
+    /**
+     * What to do about the findings: retarget the projects when they're all about the target
+     * framework, otherwise sort out the packages.
+     *
+     * @param WorkflowJobDependencyFailure[] $findings The findings.
+     *
+     * @return string
+     */
+    private function advice(array $findings): string
+    {
+        $frameworkOnly = (empty($findings) === false);
+        foreach ($findings as $finding) {
+            if ($finding->failure->kind !== DependencyFailure::KIND_FRAMEWORK) {
+                $frameworkOnly = false;
+                break;
+            }
+        }
+
+        if ($frameworkOnly === true) {
+            return "The workflow can't pass until the projects target a framework the build supports.";
+        }
+
+        return "A dependency bot update can't pass until this is resolved: "
+            ."update the packages that hold it back, or ignore this version.";
+
+    }//end advice()
 
 
     /**
