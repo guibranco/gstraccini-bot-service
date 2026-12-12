@@ -20,6 +20,13 @@ class InMemoryNotificationStore extends NotificationStore
     public array $unread = [];
 
     /**
+     * The unread pending actions, keyed by pull request node id, type and title.
+     *
+     * @var PullRequestNotification[]
+     */
+    public array $pendingActions = [];
+
+    /**
      * The unread user notifications, keyed by user id, type and title.
      *
      * @var UserNotification[]
@@ -67,7 +74,33 @@ class InMemoryNotificationStore extends NotificationStore
 
 
     /**
-     * Drops the unread notification of the pull request with that type and title.
+     * Keeps the notification and its pending action, replacing those of the same pull request, type and title.
+     *
+     * @param PullRequestNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database is down.
+     */
+    public function upsertUnreadPendingAction(PullRequestNotification $notification): void
+    {
+        if ($this->databaseDown === true) {
+            throw new DatabaseException("Connection refused");
+        }
+
+        $key = "{$notification->pullRequestNodeId}|{$notification->type}|{$notification->title}";
+        if (isset($this->pendingActions[$key]) === true) {
+            $this->updates++;
+        }
+
+        $this->unread[$key]         = $notification;
+        $this->pendingActions[$key] = $notification;
+
+    }//end upsertUnreadPendingAction()
+
+
+    /**
+     * Drops the unread notification of the pull request with that type and title, and its pending action.
      *
      * @param string $pullRequestNodeId The pull request's node id.
      * @param string $type              The notification type.
@@ -77,13 +110,20 @@ class InMemoryNotificationStore extends NotificationStore
      *
      * @throws DatabaseException When the database is down.
      */
-    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): int
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");
         }
 
-        unset($this->unread["{$pullRequestNodeId}|{$type}|{$title}"]);
+        $key  = "{$pullRequestNodeId}|{$type}|{$title}";
+        $done = isset($this->unread[$key]) === true;
+        if ($done === true) {
+            unset($this->unread[$key]);
+            unset($this->pendingActions[$key]);
+        }
+
+        return $done === true ? 1 : 0;
 
     }//end deleteUnread()
 

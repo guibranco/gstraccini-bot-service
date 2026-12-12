@@ -6,10 +6,14 @@ namespace GuiBranco\GStracciniBot\Library;
  * Writes notifications to the `notifications` table, which the website/portal
  * lists through GET /v1/notifications: pull request notifications (seen by the
  * users of the installation) and user notifications (seen by that user only).
+ * A pull request notification can also carry a `pending_actions` row, listed
+ * through GET /v1/pending-actions, until the action it asks for is completed.
  */
 class NotificationStore
 {
     private const TABLE = 'notifications';
+
+    private const PENDING_TABLE = 'pending_actions';
 
 
     /**
@@ -50,6 +54,157 @@ class NotificationStore
 
 
     /**
+     * Adds a pull request notification together with its `pending_actions` row, or, when the pull
+     * request already has an unread one of the same type and title, updates both instead (new
+     * message and link, moved to the top of the list), so waiting on the user again doesn't pile
+     * up notifications or pending actions. Deleting the unread notification (deleteUnread) removes
+     * the pending action with it, through the `pending_actions` foreign key.
+     *
+     * @param PullRequestNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be read or written.
+     */
+    public function upsertUnreadPendingAction(PullRequestNotification $notification): void
+    {
+        $title  = mb_substr($notification->title, 0, 255);
+        $url    = mb_substr($notification->url, 0, 500);
+        $table  = self::TABLE;
+        $mysqli = connectToDatabase();
+
+        try {
+            $mysqli->begin_transaction();
+
+            $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? LIMIT 1 FOR UPDATE");
+            $stmt->bind_param('sss', $notification->pullRequestNodeId, $notification->type, $title);
+            $existing = $this->run($stmt)->get_result()->fetch_assoc();
+            $stmt->close();
+
+            $sequence = null;
+            if ($existing !== null) {
+                $candidate = (int) $existing['Sequence'];
+                $stmt      = $mysqli->prepare(
+                    "UPDATE {$table} SET RepositoryOwner = ?, RepositoryName = ?, InstallationId = ?, Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?"
+                );
+                $stmt->bind_param(
+                    'ssissi',
+                    $notification->owner,
+                    $notification->repo,
+                    $notification->installationId,
+                    $notification->message,
+                    $url,
+                    $candidate
+                );
+                $updated = $this->run($stmt)->affected_rows;
+                $stmt->close();
+                if ($updated > 0) {
+                    $sequence = $candidate;
+                }
+            }
+
+            if ($sequence === null) {
+                $stmt = $mysqli->prepare(
+                    "INSERT INTO {$table} (`RepositoryOwner`, `RepositoryName`, `InstallationId`, `Type`, `Title`, `Message`, `Url`, `PullRequestId`, `PullRequestNumber`, `PullRequestNodeId`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                );
+                $stmt->bind_param(
+                    'ssissssiis',
+                    $notification->owner,
+                    $notification->repo,
+                    $notification->installationId,
+                    $notification->type,
+                    $title,
+                    $notification->message,
+                    $url,
+                    $notification->pullRequestId,
+                    $notification->pullRequestNumber,
+                    $notification->pullRequestNodeId
+                );
+                $this->run($stmt);
+                $sequence = (int) $stmt->insert_id;
+                $stmt->close();
+            }
+
+            $this->upsertPendingAction($mysqli, $sequence, $notification, $title, $url);
+
+            $mysqli->commit();
+        } catch (\Throwable $e) {
+            $mysqli->rollback();
+            throw $e;
+        } finally {
+            $mysqli->close();
+        }
+
+    }//end upsertUnreadPendingAction()
+
+
+    /**
+     * Updates the unread pending action of a notification, or adds one when it has none (never
+     * added, or already read).
+     *
+     * @param \mysqli                 $mysqli       The database connection.
+     * @param int                     $sequence     The notification's sequence.
+     * @param PullRequestNotification $notification The notification.
+     * @param string                  $title        The (truncated) title.
+     * @param string                  $url          The (truncated) link.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be read or written.
+     */
+    private function upsertPendingAction(\mysqli $mysqli, int $sequence, PullRequestNotification $notification, string $title, string $url): void
+    {
+        $table = self::PENDING_TABLE;
+
+        $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE NotificationSequence = ? LIMIT 1 FOR UPDATE");
+        $stmt->bind_param('i', $sequence);
+        $existing = $this->run($stmt)->get_result()->fetch_assoc();
+        $stmt->close();
+
+        if ($existing !== null) {
+            $pending = (int) $existing['Sequence'];
+            $stmt    = $mysqli->prepare(
+                "UPDATE {$table} SET RepositoryOwner = ?, RepositoryName = ?, InstallationId = ?, Description = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?"
+            );
+            $stmt->bind_param(
+                'ssissi',
+                $notification->owner,
+                $notification->repo,
+                $notification->installationId,
+                $notification->message,
+                $url,
+                $pending
+            );
+            $updated = $this->run($stmt)->affected_rows;
+            $stmt->close();
+            if ($updated > 0) {
+                return;
+            }
+        }
+
+        $stmt = $mysqli->prepare(
+            "INSERT INTO {$table} (`NotificationSequence`, `RepositoryOwner`, `RepositoryName`, `InstallationId`, `ActionType`, `Title`, `Description`, `Url`, `PullRequestId`, `PullRequestNumber`, `PullRequestNodeId`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->bind_param(
+            'ississssiis',
+            $sequence,
+            $notification->owner,
+            $notification->repo,
+            $notification->installationId,
+            $notification->type,
+            $title,
+            $notification->message,
+            $url,
+            $notification->pullRequestId,
+            $notification->pullRequestNumber,
+            $notification->pullRequestNodeId
+        );
+        $this->run($stmt)->close();
+
+    }//end upsertPendingAction()
+
+
+    /**
      * Removes the unread notification of a pull request with a given type and title: the problem it
      * reported no longer holds. A read one is left alone, like a pull request's closing does.
      *
@@ -61,21 +216,23 @@ class NotificationStore
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): int
     {
         $table  = self::TABLE;
         $title  = mb_substr($title, 0, 255);
         $mysqli = connectToDatabase();
 
         try {
-            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE";
+            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ?";
             $stmt = $mysqli->prepare($sql);
             $stmt->bind_param('sss', $pullRequestNodeId, $type, $title);
-            $this->run($stmt)->close();
+            $deleted = $this->run($stmt)->affected_rows;
+            $stmt->close();
+
+            return $deleted;
         } finally {
             $mysqli->close();
         }
-
     }//end deleteUnread()
 
 

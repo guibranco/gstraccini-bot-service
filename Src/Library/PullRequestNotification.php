@@ -11,6 +11,9 @@ class PullRequestNotification
     /** A workflow run failed because of a dependency (see DependencyFailureReporter). */
     public const TYPE_DEPENDENCY_PROBLEM = "dependency_problem";
 
+    /** The pull request is waiting on the user (see ActionRequiredNotifier). */
+    public const TYPE_ACTION_REQUIRED = "action_required";
+
 
     /**
      * Where the notification leads: the pull request.
