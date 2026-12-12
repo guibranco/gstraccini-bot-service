@@ -638,6 +638,7 @@ class PullRequestsHandler implements IHandler
         $response = doRequestGitHub($metadata["token"], $metadata["commentsUrl"], ["body" => $body], "POST");
         if ($response->getStatusCode() >= 300) {
             $this->trace('warning', 'PR {repo}#{pr}: failed to post version bump decision comment (HTTP {status})', ["status" => $response->getStatusCode()]);
+            $this->notifyVersionBumpRequired($metadata, $pullRequestUpdated);
             return false;
         }
 
@@ -673,7 +674,9 @@ class PullRequestsHandler implements IHandler
             ($pullRequestUpdated->title ?? null),
             ($pullRequestUpdated->user->login ?? null)
         );
-        $this->notifyVersionBumpRequired($metadata, $pullRequestUpdated);
+        if ($comment !== null && str_contains((string) ($comment->body ?? ""), VersionBumpCommentBuilder::COMPLETION_MARKER) === false) {
+            $this->notifyVersionBumpRequired($metadata, $pullRequestUpdated);
+        }
 
     }//end recordVersionBumpDecision()
 

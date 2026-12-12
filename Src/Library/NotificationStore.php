@@ -74,17 +74,28 @@ class NotificationStore
         $mysqli = connectToDatabase();
 
         try {
-            $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE LIMIT 1");
+            $mysqli->begin_transaction();
+
+            $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? LIMIT 1 FOR UPDATE");
             $stmt->bind_param('sss', $notification->pullRequestNodeId, $notification->type, $title);
             $existing = $this->run($stmt)->get_result()->fetch_assoc();
             $stmt->close();
 
             $sequence = null;
             if ($existing !== null) {
-                // Still unread when updated: one read in the meantime is left alone, and a new one is added.
                 $candidate = (int) $existing['Sequence'];
-                $stmt      = $mysqli->prepare("UPDATE {$table} SET Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ? AND IsRead = FALSE");
-                $stmt->bind_param('ssi', $notification->message, $url, $candidate);
+                $stmt      = $mysqli->prepare(
+                    "UPDATE {$table} SET RepositoryOwner = ?, RepositoryName = ?, InstallationId = ?, Message = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?"
+                );
+                $stmt->bind_param(
+                    'ssissi',
+                    $notification->owner,
+                    $notification->repo,
+                    $notification->installationId,
+                    $notification->message,
+                    $url,
+                    $candidate
+                );
                 $updated = $this->run($stmt)->affected_rows;
                 $stmt->close();
                 if ($updated > 0) {
@@ -115,6 +126,11 @@ class NotificationStore
             }
 
             $this->upsertPendingAction($mysqli, $sequence, $notification, $title, $url);
+
+            $mysqli->commit();
+        } catch (\Throwable $e) {
+            $mysqli->rollback();
+            throw $e;
         } finally {
             $mysqli->close();
         }
@@ -140,15 +156,25 @@ class NotificationStore
     {
         $table = self::PENDING_TABLE;
 
-        $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE NotificationSequence = ? AND IsRead = FALSE LIMIT 1");
+        $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE NotificationSequence = ? LIMIT 1 FOR UPDATE");
         $stmt->bind_param('i', $sequence);
         $existing = $this->run($stmt)->get_result()->fetch_assoc();
         $stmt->close();
 
         if ($existing !== null) {
             $pending = (int) $existing['Sequence'];
-            $stmt    = $mysqli->prepare("UPDATE {$table} SET Description = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ? AND IsRead = FALSE");
-            $stmt->bind_param('ssi', $notification->message, $url, $pending);
+            $stmt    = $mysqli->prepare(
+                "UPDATE {$table} SET RepositoryOwner = ?, RepositoryName = ?, InstallationId = ?, Description = ?, Url = ?, CreatedAt = NOW() WHERE Sequence = ?"
+            );
+            $stmt->bind_param(
+                'ssissi',
+                $notification->owner,
+                $notification->repo,
+                $notification->installationId,
+                $notification->message,
+                $url,
+                $pending
+            );
             $updated = $this->run($stmt)->affected_rows;
             $stmt->close();
             if ($updated > 0) {
@@ -190,17 +216,20 @@ class NotificationStore
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): int
     {
         $table  = self::TABLE;
         $title  = mb_substr($title, 0, 255);
         $mysqli = connectToDatabase();
 
         try {
-            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE";
+            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ?";
             $stmt = $mysqli->prepare($sql);
             $stmt->bind_param('sss', $pullRequestNodeId, $type, $title);
-            $this->run($stmt)->close();
+            $deleted = $this->run($stmt)->affected_rows;
+            $stmt->close();
+
+            return $deleted;
         } finally {
             $mysqli->close();
         }

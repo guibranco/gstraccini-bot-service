@@ -134,13 +134,33 @@ class ActionRequiredNotifier
      */
     private function versionBumpMessage(object $pullRequest, int $number): string
     {
-        $title   = trim((string) ($pullRequest->title ?? ""));
+        $title   = self::escapeMarkdown(trim((string) ($pullRequest->title ?? "")));
         $subject = ($title === "") ? "Pull request #{$number}" : "\"{$title}\" (#{$number})";
 
         return "{$subject} is waiting on a version bump decision. "
             . "Check one of the boxes on the bot's comment to continue.";
 
     }//end versionBumpMessage()
+
+
+    /**
+     * Neutralizes Markdown image/link syntax in an untrusted pull request title
+     * before it is embedded in a Markdown message, so a title cannot embed a
+     * remote image that would leak a reader's address when the inbox renders it.
+     *
+     * @param string $title The pull request title.
+     *
+     * @return string The title with Markdown punctuation escaped.
+     */
+    private static function escapeMarkdown(string $title): string
+    {
+        return str_replace(
+            ['\\', '!', '[', ']', '(', ')'],
+            ['\\\\', '\\!', '\\[', '\\]', '\\(', '\\)'],
+            $title
+        );
+
+    }//end escapeMarkdown()
 
 
 }//end class

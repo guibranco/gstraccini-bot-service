@@ -110,14 +110,20 @@ class InMemoryNotificationStore extends NotificationStore
      *
      * @throws DatabaseException When the database is down.
      */
-    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): void
+    public function deleteUnread(string $pullRequestNodeId, string $type, string $title): int
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");
         }
 
-        unset($this->unread["{$pullRequestNodeId}|{$type}|{$title}"]);
-        unset($this->pendingActions["{$pullRequestNodeId}|{$type}|{$title}"]);
+        $key  = "{$pullRequestNodeId}|{$type}|{$title}";
+        $done = isset($this->unread[$key]) === true;
+        if ($done === true) {
+            unset($this->unread[$key]);
+            unset($this->pendingActions[$key]);
+        }
+
+        return $done === true ? 1 : 0;
 
     }//end deleteUnread()
 

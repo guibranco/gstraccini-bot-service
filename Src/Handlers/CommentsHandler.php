@@ -1650,6 +1650,13 @@ class CommentsHandler implements IHandler
         }
 
         if (stripos($body, VersionBumpCommentBuilder::COMPLETION_MARKER) !== false) {
+            $pullRequestResponse = doRequestGitHub($metadata["token"], $metadata["pullRequestUrl"], null, "GET");
+            if ($pullRequestResponse->getStatusCode() !== 200) {
+                return;
+            }
+            $pullRequest = json_decode($pullRequestResponse->getBody());
+            $this->withdrawVersionBumpPendingAction($comment, $pullRequest);
+
             return;
         }
 
