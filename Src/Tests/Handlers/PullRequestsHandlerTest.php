@@ -19,14 +19,17 @@ function doRequestGitHub(string $token, string $url, mixed $data, string $method
 namespace GuiBranco\GStracciniBot\Tests\Handlers;
 
 use GuiBranco\GStracciniBot\Handlers\PullRequestsHandler;
+use GuiBranco\GStracciniBot\Library\ActionRequiredNotifier;
 use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
 use GuiBranco\GStracciniBot\Library\PendingConfirmationTracker;
+use GuiBranco\GStracciniBot\Library\PullRequestNotification;
 use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\VersionBumpCommentBuilder;
 use GuiBranco\GStracciniBot\Tests\Library\FakeGitHub;
+use GuiBranco\GStracciniBot\Tests\Library\InMemoryNotificationStore;
 use GuiBranco\GStracciniBot\Tests\Library\InMemoryPendingConfirmationStore;
 use GuiBranco\Pancake\Response;
 use PHPUnit\Framework\TestCase;
@@ -48,11 +51,19 @@ class PullRequestsHandlerTest extends TestCase
      */
     private InMemoryPendingConfirmationStore $pendingConfirmations;
 
+    /**
+     * Where the handler logs the pending actions.
+     *
+     * @var InMemoryNotificationStore
+     */
+    private InMemoryNotificationStore $notifications;
+
     protected function setUp(): void
     {
         self::$responses = [];
         self::$requestLog = [];
         $this->pendingConfirmations = new InMemoryPendingConfirmationStore();
+        $this->notifications = new InMemoryNotificationStore();
     }
 
     public static function handleFakeRequest(string $url, mixed $data, string $method): Response
@@ -84,7 +95,7 @@ class PullRequestsHandlerTest extends TestCase
      */
     private function invokeCheckVersionBump(array $metadata, object $pullRequestUpdated, FeatureSettings $settings): bool
     {
-        $handler = new PullRequestsHandler($settings, new PendingConfirmationTracker($this->pendingConfirmations));
+        $handler = new PullRequestsHandler($settings, new PendingConfirmationTracker($this->pendingConfirmations), null, new ActionRequiredNotifier($this->notifications));
         $method = (new ReflectionClass($handler))->getMethod("checkVersionBump");
         $method->setAccessible(true);
 
@@ -238,6 +249,126 @@ class PullRequestsHandlerTest extends TestCase
         $this->assertSame(['resolveForPullRequest owner/repo#1 version_bump superseded'], $this->pendingConfirmations->calls);
 
     }//end testSemverDirectiveSupersedesAPendingDecision()
+
+
+    /**
+     * A feature pull request carrying the ids a pending action is logged with.
+     *
+     * @return object
+     */
+    private function buildPendingActionPullRequest(): object
+    {
+        $pullRequest              = $this->buildFeaturePullRequest();
+        $pullRequest->id          = 99;
+        $pullRequest->node_id     = 'PR_kwDO123';
+        $pullRequest->html_url    = 'https://github.com/owner/repo/pull/1';
+
+        return $pullRequest;
+
+    }//end buildPendingActionPullRequest()
+
+
+    /**
+     * A posted version bump decision also logs a pending action for the pull request.
+     *
+     * @return void
+     */
+    public function testPostedDecisionCreatesPendingAction(): void
+    {
+        $created           = new stdClass();
+        $created->id       = 555;
+        $created->html_url = 'https://github.com/owner/repo/pull/1#issuecomment-555';
+        $created->body     = '';
+        self::$responses['/commits']                = new Response(true, json_encode([]), '', 200, '', []);
+        self::$responses['POST /issues/1/comments'] = new Response(true, json_encode($created), '', 201, '', []);
+
+        $result = $this->invokeCheckVersionBump($this->buildMetadata(), $this->buildPendingActionPullRequest(), new FixedFeatureSettings(true));
+
+        $this->assertFalse($result);
+        $this->assertCount(1, $this->notifications->pendingActions);
+        $notification = array_values($this->notifications->pendingActions)[0];
+        $this->assertSame(PullRequestNotification::TYPE_ACTION_REQUIRED, $notification->type);
+        $this->assertSame(ActionRequiredNotifier::TITLE_VERSION_BUMP, $notification->title);
+        $this->assertSame(99, $notification->pullRequestId);
+        $this->assertSame(1, $notification->pullRequestNumber);
+        $this->assertSame('PR_kwDO123', $notification->pullRequestNodeId);
+        $this->assertSame(7, $notification->installationId);
+        $this->assertStringContainsString('waiting on a version bump decision', $notification->message);
+
+    }//end testPostedDecisionCreatesPendingAction()
+
+
+    /**
+     * A decision comment found waiting again logs no second pending action.
+     *
+     * @return void
+     */
+    public function testExistingDecisionDoesNotDuplicateThePendingAction(): void
+    {
+        $existing                      = new stdClass();
+        $existing->id                  = 321;
+        $existing->html_url            = 'u';
+        $existing->body                = VersionBumpCommentBuilder::MARKER.PHP_EOL.'### Version bump needed';
+        self::$responses['/commits']   = new Response(true, json_encode([]), '', 200, '', []);
+        self::$responses['/issues/1/comments'] = new Response(true, json_encode([$existing]), '', 200, '', []);
+
+        $pullRequest = $this->buildPendingActionPullRequest();
+        $this->invokeCheckVersionBump($this->buildMetadata(), $pullRequest, new FixedFeatureSettings(true));
+        $this->invokeCheckVersionBump($this->buildMetadata(), $pullRequest, new FixedFeatureSettings(true));
+
+        $this->assertCount(1, $this->notifications->pendingActions);
+        $this->assertCount(1, $this->notifications->unread);
+        $this->assertSame(1, $this->notifications->updates);
+
+    }//end testExistingDecisionDoesNotDuplicateThePendingAction()
+
+
+    /**
+     * A pushed `+semver` directive withdraws the pending action of the decision it supersedes.
+     *
+     * @return void
+     */
+    public function testSemverDirectiveWithdrawsThePendingAction(): void
+    {
+        $pullRequest = $this->buildPendingActionPullRequest();
+        (new ActionRequiredNotifier($this->notifications))->notifyVersionBumpRequired('owner', 'repo', 7, $pullRequest);
+
+        $commit                  = new stdClass();
+        $commit->commit          = new stdClass();
+        $commit->commit->message = 'bump'.PHP_EOL.PHP_EOL.'+semver: minor';
+        self::$responses['/commits'] = new Response(true, json_encode([$commit]), '', 200, '', []);
+
+        $result = $this->invokeCheckVersionBump($this->buildMetadata(), $pullRequest, new FixedFeatureSettings(true));
+
+        $this->assertTrue($result);
+        $this->assertSame([], $this->notifications->pendingActions);
+        $this->assertSame([], $this->notifications->unread);
+
+    }//end testSemverDirectiveWithdrawsThePendingAction()
+
+
+    /**
+     * A decision already applied withdraws the pending action logged for it.
+     *
+     * @return void
+     */
+    public function testCompletedDecisionWithdrawsThePendingAction(): void
+    {
+        $pullRequest = $this->buildPendingActionPullRequest();
+        (new ActionRequiredNotifier($this->notifications))->notifyVersionBumpRequired('owner', 'repo', 7, $pullRequest);
+
+        $decidedComment = VersionBumpCommentBuilder::MARKER . "\n### Version bump needed\n\n" .
+            VersionBumpCommentBuilder::COMPLETION_MARKER . "\n✅ No version bump applied.\n";
+        self::$responses['/commits'] = new Response(true, json_encode([]), '', 200, '', []);
+        self::$responses['/issues/1/comments'] = new Response(true, json_encode([(object) ["body" => $decidedComment]]), '', 200, '', []);
+
+        $result = $this->invokeCheckVersionBump($this->buildMetadata(), $pullRequest, new FixedFeatureSettings(true));
+
+        $this->assertTrue($result);
+        $this->assertSame([], $this->notifications->pendingActions);
+        $this->assertSame([], $this->notifications->unread);
+
+    }//end testCompletedDecisionWithdrawsThePendingAction()
 
 
     /**

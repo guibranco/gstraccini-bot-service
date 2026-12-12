@@ -3,6 +3,7 @@
 namespace GuiBranco\GStracciniBot\Handlers;
 
 use DateTimeImmutable;
+use GuiBranco\GStracciniBot\Library\ActionRequiredNotifier;
 use GuiBranco\GStracciniBot\Library\BranchUpdateGate;
 use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
 use GuiBranco\GStracciniBot\Library\BreakingChangeDetector;
@@ -95,6 +96,13 @@ class PullRequestsHandler implements IHandler
     private ?PendingConfirmationTracker $pendingConfirmations;
 
     /**
+     * Logs the pending actions of the pull requests waiting on the user (version bump decision).
+     *
+     * @var ActionRequiredNotifier|null
+     */
+    private ?ActionRequiredNotifier $actionRequiredNotifier;
+
+    /**
      * Finds the senders the users of an installation trusted (portal / website settings).
      *
      * @var TrustedSenders
@@ -122,14 +130,16 @@ class PullRequestsHandler implements IHandler
      * @param FeatureSettings|null            $featureSettings      Resolves the opt-in features; read from the database when null.
      * @param PendingConfirmationTracker|null $pendingConfirmations Tracks the pending confirmations (default: the database).
      * @param TrustedSenders|null             $trustedSenders       Finds the user-trusted senders; read from the database when null.
+     * @param ActionRequiredNotifier|null     $actionRequiredNotifier Logs the pending actions (default: the database).
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null, ?ActionRequiredNotifier $actionRequiredNotifier = null)
     {
-        $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
-        $this->pendingConfirmations = $pendingConfirmations;
-        $this->trustedSenders       = ($trustedSenders ?? new TrustedSenders());
+        $this->featureSettings        = ($featureSettings ?? new FeatureSettings());
+        $this->pendingConfirmations   = $pendingConfirmations;
+        $this->trustedSenders         = ($trustedSenders ?? new TrustedSenders());
+        $this->actionRequiredNotifier = $actionRequiredNotifier;
 
     }//end __construct()
 
@@ -146,6 +156,20 @@ class PullRequestsHandler implements IHandler
         return $this->pendingConfirmations;
 
     }//end pendingConfirmations()
+
+
+    /**
+     * The notifier of the pending actions, created on first use.
+     *
+     * @return ActionRequiredNotifier
+     */
+    private function actionRequiredNotifier(): ActionRequiredNotifier
+    {
+        $this->actionRequiredNotifier ??= new ActionRequiredNotifier();
+
+        return $this->actionRequiredNotifier;
+
+    }//end actionRequiredNotifier()
 
 
     /**
@@ -597,6 +621,7 @@ class PullRequestsHandler implements IHandler
         // durable signal that the decision was already made.
         if ($this->findCommentByContent($metadata, $pullRequestUpdated, VersionBumpCommentBuilder::COMPLETION_MARKER)) {
             $this->trace('debug', 'PR {repo}#{pr}: version bump resolved — decision already recorded in a comment', []);
+            $this->withdrawVersionBumpRequired($metadata, $pullRequestUpdated);
             return true;
         }
 
@@ -648,6 +673,7 @@ class PullRequestsHandler implements IHandler
             ($pullRequestUpdated->title ?? null),
             ($pullRequestUpdated->user->login ?? null)
         );
+        $this->notifyVersionBumpRequired($metadata, $pullRequestUpdated);
 
     }//end recordVersionBumpDecision()
 
@@ -669,8 +695,50 @@ class PullRequestsHandler implements IHandler
             (int) ($pullRequestUpdated->number ?? $this->prNumber),
             PendingConfirmation::KIND_VERSION_BUMP
         );
+        $this->withdrawVersionBumpRequired($metadata, $pullRequestUpdated);
 
     }//end supersedeVersionBumpDecision()
+
+
+    /**
+     * Logs the pending action of the pull request waiting on a version bump decision,
+     * so the outstanding action is visible outside the pull request.
+     *
+     * @param array  $metadata           Metadata for the GitHub API request.
+     * @param object $pullRequestUpdated The pull request.
+     *
+     * @return void
+     */
+    private function notifyVersionBumpRequired(array $metadata, object $pullRequestUpdated): void
+    {
+        $this->actionRequiredNotifier()->notifyVersionBumpRequired(
+            (string) ($metadata["owner"] ?? ""),
+            (string) ($metadata["repo"] ?? ""),
+            (int) ($metadata["installationId"] ?? 0),
+            $pullRequestUpdated
+        );
+
+    }//end notifyVersionBumpRequired()
+
+
+    /**
+     * Withdraws the version bump pending action of a pull request whose decision
+     * was made or is no longer needed.
+     *
+     * @param array  $metadata           Metadata for the GitHub API request.
+     * @param object $pullRequestUpdated The pull request.
+     *
+     * @return void
+     */
+    private function withdrawVersionBumpRequired(array $metadata, object $pullRequestUpdated): void
+    {
+        $this->actionRequiredNotifier()->withdrawVersionBumpRequired(
+            (string) ($metadata["owner"] ?? ""),
+            (string) ($metadata["repo"] ?? ""),
+            $pullRequestUpdated
+        );
+
+    }//end withdrawVersionBumpRequired()
 
 
     /**

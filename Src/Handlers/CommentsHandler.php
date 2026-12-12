@@ -2,6 +2,7 @@
 
 namespace GuiBranco\GStracciniBot\Handlers;
 
+use GuiBranco\GStracciniBot\Library\ActionRequiredNotifier;
 use GuiBranco\GStracciniBot\Library\AppVeyorCredentials;
 use GuiBranco\GStracciniBot\Library\AppVeyorErrorCommentBuilder;
 use GuiBranco\GStracciniBot\Library\BreakingChangeCommentBuilder;
@@ -43,17 +44,26 @@ class CommentsHandler implements IHandler
      */
     private ?PendingConfirmationTracker $pendingConfirmations;
 
+    /**
+     * Withdraws the pending actions of the pull requests no longer waiting on the user.
+     *
+     * @var ActionRequiredNotifier|null
+     */
+    private ?ActionRequiredNotifier $actionRequiredNotifier;
+
 
     /**
      * Sets up the handler.
      *
      * @param PendingConfirmationTracker|null $pendingConfirmations Tracks the pending confirmations (default: the database).
+     * @param ActionRequiredNotifier|null     $actionRequiredNotifier Withdraws the pending actions (default: the database).
      *
      * @return void
      */
-    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null)
+    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null, ?ActionRequiredNotifier $actionRequiredNotifier = null)
     {
-        $this->pendingConfirmations = $pendingConfirmations;
+        $this->pendingConfirmations   = $pendingConfirmations;
+        $this->actionRequiredNotifier = $actionRequiredNotifier;
 
     }//end __construct()
 
@@ -70,6 +80,39 @@ class CommentsHandler implements IHandler
         return $this->pendingConfirmations;
 
     }//end pendingConfirmations()
+
+
+    /**
+     * The notifier of the pending actions, created on first use.
+     *
+     * @return ActionRequiredNotifier
+     */
+    private function actionRequiredNotifier(): ActionRequiredNotifier
+    {
+        $this->actionRequiredNotifier ??= new ActionRequiredNotifier();
+
+        return $this->actionRequiredNotifier;
+
+    }//end actionRequiredNotifier()
+
+
+    /**
+     * Withdraws the version bump pending action of a pull request whose decision was just applied.
+     *
+     * @param object $comment     The queued comment event.
+     * @param object $pullRequest The pull request, as GitHub returns it.
+     *
+     * @return void
+     */
+    private function withdrawVersionBumpPendingAction(object $comment, object $pullRequest): void
+    {
+        $this->actionRequiredNotifier()->withdrawVersionBumpRequired(
+            (string) $comment->RepositoryOwner,
+            (string) $comment->RepositoryName,
+            $pullRequest
+        );
+
+    }//end withdrawVersionBumpPendingAction()
 
 
     /**
@@ -1628,6 +1671,7 @@ class CommentsHandler implements IHandler
             $completion = $builder->buildCompletion("No version bump");
             doRequestGitHub($metadata["token"], $commentUrl, array("body" => $body . $completion), "PATCH");
             $this->resolvePendingConfirmation($comment, $choice);
+            $this->withdrawVersionBumpPendingAction($comment, $pullRequest);
             return;
         }
 
@@ -1645,6 +1689,7 @@ class CommentsHandler implements IHandler
         $completion = $builder->buildCompletion(ucfirst($choice) . " version bump", $result["sha"]);
         doRequestGitHub($metadata["token"], $commentUrl, array("body" => $body . $completion), "PATCH");
         $this->resolvePendingConfirmation($comment, $choice);
+        $this->withdrawVersionBumpPendingAction($comment, $pullRequest);
 
         $this->queueChecksForBotCommit($metadata, $comment, $pullRequest, $result["sha"]);
     }
