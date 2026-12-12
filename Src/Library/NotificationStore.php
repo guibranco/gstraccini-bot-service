@@ -223,7 +223,7 @@ class NotificationStore
         $mysqli = connectToDatabase();
 
         try {
-            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ?";
+            $sql  = "DELETE FROM {$table} WHERE PullRequestNodeId = ? AND Type = ? AND Title = ? AND IsRead = FALSE";
             $stmt = $mysqli->prepare($sql);
             $stmt->bind_param('sss', $pullRequestNodeId, $type, $title);
             $deleted = $this->run($stmt)->affected_rows;

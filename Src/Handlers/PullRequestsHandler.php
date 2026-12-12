@@ -674,7 +674,7 @@ class PullRequestsHandler implements IHandler
             ($pullRequestUpdated->title ?? null),
             ($pullRequestUpdated->user->login ?? null)
         );
-        if ($comment !== null && str_contains((string) ($comment->body ?? ""), VersionBumpCommentBuilder::COMPLETION_MARKER) === false) {
+        if ($comment === null || str_contains((string) ($comment->body ?? ""), VersionBumpCommentBuilder::COMPLETION_MARKER) === false) {
             $this->notifyVersionBumpRequired($metadata, $pullRequestUpdated);
         }
 
