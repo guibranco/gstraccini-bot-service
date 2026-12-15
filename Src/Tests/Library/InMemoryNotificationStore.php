@@ -6,6 +6,7 @@ use GuiBranco\GStracciniBot\Library\DatabaseException;
 use GuiBranco\GStracciniBot\Library\NotificationStore;
 use GuiBranco\GStracciniBot\Library\PullRequestNotification;
 use GuiBranco\GStracciniBot\Library\UserNotification;
+use GuiBranco\GStracciniBot\Library\WorkflowRunApprovalNotification;
 
 /**
  * Notification store whose table is an in-memory list.
@@ -32,6 +33,13 @@ class InMemoryNotificationStore extends NotificationStore
      * @var int
      */
     public int $updates = 0;
+
+    /**
+     * The unread workflow run approval items (notification and pending action), keyed by run link.
+     *
+     * @var WorkflowRunApprovalNotification[]
+     */
+    public array $pendingActions = [];
 
     /**
      * Whether every call fails as an unreachable database would.
@@ -111,6 +119,50 @@ class InMemoryNotificationStore extends NotificationStore
         $this->unreadForUsers[$key] = $notification;
 
     }//end upsertUnreadForUser()
+
+
+    /**
+     * Keeps the run's item, replacing its unread one.
+     *
+     * @param WorkflowRunApprovalNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database is down.
+     */
+    public function upsertUnreadPendingAction(WorkflowRunApprovalNotification $notification): void
+    {
+        if ($this->databaseDown === true) {
+            throw new DatabaseException("Connection refused");
+        }
+
+        if (isset($this->pendingActions[$notification->url]) === true) {
+            $this->updates++;
+        }
+
+        $this->pendingActions[$notification->url] = $notification;
+
+    }//end upsertUnreadPendingAction()
+
+
+    /**
+     * Drops the run's unread item.
+     *
+     * @param string $url The run's link.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database is down.
+     */
+    public function deleteUnreadPendingAction(string $url): void
+    {
+        if ($this->databaseDown === true) {
+            throw new DatabaseException("Connection refused");
+        }
+
+        unset($this->pendingActions[$url]);
+
+    }//end deleteUnreadPendingAction()
 
 
 }//end class

@@ -1497,6 +1497,10 @@ components:
           example: 12345678
         actionType:
           type: string
+          description: >-
+            pull_request_ready_to_merge, or workflow_run_approval for a workflow run waiting for
+            "Approve and run" (a fork's run) or "Review deployments" (a protected environment); its url is
+            then the run's link, and its pull request fields are null when the run belongs to none.
           example: pull_request_ready_to_merge
         title:
           type: string
@@ -1597,6 +1601,9 @@ components:
           example: 12345678
         type:
           type: string
+          description: >-
+            pull_request_ready_to_merge, dependency_problem, integration_error, or workflow_run_approval
+            (a workflow run awaiting approval or a deployment review; its url is the run's link).
           example: pull_request_ready_to_merge
         title:
           type: string

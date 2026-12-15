@@ -115,6 +115,162 @@ class NotificationStore
 
 
     /**
+     * Adds a workflow run's approval notification with its pending action or, when the run already has
+     * an unread one, updates both instead (moved to the top of the list), so a run seen twice while it
+     * waits doesn't pile up items.
+     *
+     * @param WorkflowRunApprovalNotification $notification The notification.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be read or written.
+     */
+    public function upsertUnreadPendingAction(WorkflowRunApprovalNotification $notification): void
+    {
+        $table  = self::TABLE;
+        $type   = WorkflowRunApprovalNotification::TYPE;
+        $title  = mb_substr($notification->title, 0, 255);
+        $url    = mb_substr($notification->url, 0, 500);
+        $mysqli = connectToDatabase();
+
+        try {
+            $mysqli->begin_transaction();
+
+            $stmt = $mysqli->prepare("SELECT Sequence FROM {$table} WHERE Type = ? AND Url = ? AND IsRead = FALSE LIMIT 1 FOR UPDATE");
+            $stmt->bind_param('ss', $type, $url);
+            $existing = $this->run($stmt)->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if ($existing !== null) {
+                $sequence = (int) $existing['Sequence'];
+                $stmt     = $mysqli->prepare("UPDATE {$table} SET Title = ?, Message = ?, CreatedAt = NOW() WHERE Sequence = ?");
+                $stmt->bind_param('ssi', $title, $notification->message, $sequence);
+                $this->run($stmt)->close();
+
+                $stmt = $mysqli->prepare("UPDATE pending_actions SET Title = ?, Description = ?, CreatedAt = NOW() WHERE NotificationSequence = ? AND IsRead = FALSE");
+                $stmt->bind_param('ssi', $title, $notification->message, $sequence);
+                $updated = $this->run($stmt)->affected_rows;
+                $stmt->close();
+
+                if ($updated === 0) {
+                    // Its pending action was read (or never written): the run still waits, so it is listed again.
+                    $this->insertPendingAction($mysqli, $sequence, $notification, $title, $url);
+                }
+
+                $mysqli->commit();
+                return;
+            }
+
+            $stmt = $mysqli->prepare(
+                "INSERT INTO {$table}
+                    (`RepositoryOwner`, `RepositoryName`, `InstallationId`, `Type`, `Title`, `Message`, `Url`,
+                     `PullRequestId`, `PullRequestNumber`, `PullRequestNodeId`)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            );
+            $stmt->bind_param(
+                'ssissssiis',
+                $notification->owner,
+                $notification->repo,
+                $notification->installationId,
+                $type,
+                $title,
+                $notification->message,
+                $url,
+                $notification->pullRequestId,
+                $notification->pullRequestNumber,
+                $notification->pullRequestNodeId
+            );
+            $sequence = (int) $this->run($stmt)->insert_id;
+            $stmt->close();
+
+            $this->insertPendingAction($mysqli, $sequence, $notification, $title, $url);
+            $mysqli->commit();
+        } catch (\Throwable $e) {
+            $mysqli->rollback();
+            throw $e;
+        } finally {
+            $mysqli->close();
+        }
+
+    }//end upsertUnreadPendingAction()
+
+
+    /**
+     * Removes the unread notification and pending action of a workflow run: it no longer waits on
+     * anyone (approved, rejected, or done). Read notifications are left alone as history.
+     *
+     * @param string $url The run's link.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be written.
+     */
+    public function deleteUnreadPendingAction(string $url): void
+    {
+        $table  = self::TABLE;
+        $type   = WorkflowRunApprovalNotification::TYPE;
+        $url    = mb_substr($url, 0, 500);
+        $mysqli = connectToDatabase();
+
+        try {
+            // A pending action read on its own (its notification still unread) or left behind by a read
+            // notification goes too: nothing waits any more.
+            $stmt = $mysqli->prepare("DELETE FROM pending_actions WHERE ActionType = ? AND Url = ? AND IsRead = FALSE");
+            $stmt->bind_param('ss', $type, $url);
+            $this->run($stmt)->close();
+
+            $stmt = $mysqli->prepare("DELETE FROM {$table} WHERE Type = ? AND Url = ? AND IsRead = FALSE");
+            $stmt->bind_param('ss', $type, $url);
+            $this->run($stmt)->close();
+        } finally {
+            $mysqli->close();
+        }
+
+    }//end deleteUnreadPendingAction()
+
+
+    /**
+     * Adds the pending action of a notification.
+     *
+     * @param \mysqli                         $mysqli       The open connection.
+     * @param int                             $sequence     The notification's sequence.
+     * @param WorkflowRunApprovalNotification $notification The notification.
+     * @param string                          $title        Its title, cut to the column's size.
+     * @param string                          $url          Its link, cut to the column's size.
+     *
+     * @return void
+     *
+     * @throws DatabaseException When the database can't be written.
+     */
+    private function insertPendingAction(\mysqli $mysqli, int $sequence, WorkflowRunApprovalNotification $notification, string $title, string $url): void
+    {
+        $type = WorkflowRunApprovalNotification::TYPE;
+        $stmt = $mysqli->prepare(
+            "INSERT INTO pending_actions
+                (`NotificationSequence`, `RepositoryOwner`, `RepositoryName`, `InstallationId`, `ActionType`, `Title`,
+                 `Description`, `Url`, `PullRequestId`, `PullRequestNumber`, `PullRequestNodeId`)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        $stmt->bind_param(
+            'ississssiis',
+            $sequence,
+            $notification->owner,
+            $notification->repo,
+            $notification->installationId,
+            $type,
+            $title,
+            $notification->message,
+            $url,
+            $notification->pullRequestId,
+            $notification->pullRequestNumber,
+            $notification->pullRequestNodeId
+        );
+        $this->run($stmt)->close();
+
+    }//end insertPendingAction()
+
+
+    /**
      * Updates the unread notification matching the owner condition, type and title, or adds one.
      *
      * @param array{0: string, 1: string, 2: array} $match   The owner condition (e.g. `UserId = ?`), the bind
