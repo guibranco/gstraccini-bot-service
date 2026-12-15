@@ -50,20 +50,4 @@ class WorkflowRunApprovalNotification
     }//end __construct()
 
 
-    /**
-     * The link of a run, the same whether it comes from the API or is built from the stored row.
-     *
-     * @param string $owner Repository owner.
-     * @param string $repo  Repository name.
-     * @param int    $runId The run.
-     *
-     * @return string
-     */
-    public static function runUrl(string $owner, string $repo, int $runId): string
-    {
-        return "https://github.com/{$owner}/{$repo}/actions/runs/{$runId}";
-
-    }//end runUrl()
-
-
 }//end class

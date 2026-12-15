@@ -110,12 +110,12 @@ class WorkflowRunApprovalTrackerTest extends TestCase
      */
     public function testWaitingReason(): void
     {
-        $this->assertSame(WorkflowRunApprovalNotification::REASON_APPROVAL, WorkflowRunApprovalTracker::waitingReason("completed", "action_required"));
-        $this->assertSame(WorkflowRunApprovalNotification::REASON_APPROVAL, WorkflowRunApprovalTracker::waitingReason("action_required", null));
-        $this->assertSame(WorkflowRunApprovalNotification::REASON_DEPLOYMENT_REVIEW, WorkflowRunApprovalTracker::waitingReason("waiting", null));
-        $this->assertNull(WorkflowRunApprovalTracker::waitingReason("completed", "failure"));
-        $this->assertNull(WorkflowRunApprovalTracker::waitingReason("in_progress", null));
-        $this->assertNull(WorkflowRunApprovalTracker::waitingReason(null, null));
+        $this->assertSame(WorkflowRunApprovalNotification::REASON_APPROVAL, $this->tracker->waitingReason("completed", "action_required"));
+        $this->assertSame(WorkflowRunApprovalNotification::REASON_APPROVAL, $this->tracker->waitingReason("action_required", null));
+        $this->assertSame(WorkflowRunApprovalNotification::REASON_DEPLOYMENT_REVIEW, $this->tracker->waitingReason("waiting", null));
+        $this->assertNull($this->tracker->waitingReason("completed", "failure"));
+        $this->assertNull($this->tracker->waitingReason("in_progress", null));
+        $this->assertNull($this->tracker->waitingReason(null, null));
 
     }//end testWaitingReason()
 

@@ -50,7 +50,7 @@ class WorkflowRunApprovalTracker
      *
      * @return string|null One of the WorkflowRunApprovalNotification::REASON_* constants.
      */
-    public static function waitingReason(?string $status, ?string $conclusion): ?string
+    public function waitingReason(?string $status, ?string $conclusion): ?string
     {
         if ($status === "waiting") {
             return WorkflowRunApprovalNotification::REASON_DEPLOYMENT_REVIEW;
@@ -90,7 +90,7 @@ class WorkflowRunApprovalTracker
 
         $response->ensureSuccessStatus();
         $run    = json_decode($response->getBody());
-        $reason = self::waitingReason($run->status ?? null, $run->conclusion ?? null);
+        $reason = $this->waitingReason($run->status ?? null, $run->conclusion ?? null);
         if ($reason === null) {
             $this->resolve($owner, $repo, $runId);
             return "the run no longer waits";
@@ -101,7 +101,7 @@ class WorkflowRunApprovalTracker
             $owner,
             $repo,
             $installationId,
-            WorkflowRunApprovalNotification::runUrl($owner, $repo, $runId),
+            $this->runUrl($owner, $repo, $runId),
             $this->title($run, $reason),
             $this->message($run, $reason, $pullRequest),
             $pullRequest !== null ? (int) $pullRequest->id : null,
@@ -138,7 +138,7 @@ class WorkflowRunApprovalTracker
     public function resolve(string $owner, string $repo, int $runId): bool
     {
         try {
-            $this->store->deleteUnreadPendingAction(WorkflowRunApprovalNotification::runUrl($owner, $repo, $runId));
+            $this->store->deleteUnreadPendingAction($this->runUrl($owner, $repo, $runId));
 
             return true;
         } catch (Throwable $e) {
@@ -149,6 +149,23 @@ class WorkflowRunApprovalTracker
         }
 
     }//end resolve()
+
+
+    /**
+     * The link of a run, which identifies its item: the same whether it comes from the API or is built
+     * from the stored row.
+     *
+     * @param string $owner Repository owner.
+     * @param string $repo  Repository name.
+     * @param int    $runId The run.
+     *
+     * @return string
+     */
+    private function runUrl(string $owner, string $repo, int $runId): string
+    {
+        return "https://github.com/{$owner}/{$repo}/actions/runs/{$runId}";
+
+    }//end runUrl()
 
 
     /**

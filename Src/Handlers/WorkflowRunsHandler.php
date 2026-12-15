@@ -76,7 +76,7 @@ class WorkflowRunsHandler implements IHandler
         $repo    = "{$workflowRun->RepositoryOwner}/{$workflowRun->RepositoryName}";
         $context = new LogContext(repo: $repo, run: $workflowRun->Id, workflow: $workflowRun->Name, conclusion: ($workflowRun->Conclusion ?? "none"));
 
-        $waiting = WorkflowRunApprovalTracker::waitingReason($workflowRun->Status ?? null, $workflowRun->Conclusion ?? null);
+        $waiting = $this->approvals->waitingReason($workflowRun->Status ?? null, $workflowRun->Conclusion ?? null);
         if ($waiting !== null && empty($workflowRun->InstallationId) === false) {
             $token   = generateInstallationAccessToken((string) $workflowRun->InstallationId);
             $outcome = $this->approvals->track(
