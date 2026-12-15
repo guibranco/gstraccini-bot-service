@@ -125,7 +125,7 @@ class WorkflowRunApprovalTrackerTest extends TestCase
      *
      * @return void
      */
-    public function testForkRunAwaitingApprovalIsTrackedOnItsPullRequest(): void
+    public function testForkRunTrackedOnItsPullRequest(): void
     {
         $this->workflowRun("completed", "action_required");
         $this->github->answer("commits/abc123/pulls", json_encode([$this->pullRequest(5, "closed"), $this->pullRequest(6)]));
@@ -143,7 +143,7 @@ class WorkflowRunApprovalTrackerTest extends TestCase
         $this->assertStringContainsString("@contributor", $item->message);
         $this->assertStringContainsString("**Approve and run**", $item->message);
 
-    }//end testForkRunAwaitingApprovalIsTrackedOnItsPullRequest()
+    }//end testForkRunTrackedOnItsPullRequest()
 
 
     /**
