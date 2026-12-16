@@ -127,7 +127,7 @@ class PendingConfirmationReminder
     /**
      * Goes through the confirmations due for a reminder.
      *
-     * @return array<string, int> How many were reminded, resolved, cancelled, skipped.
+     * @return array<string, int> How many were reminded, resolved, cancelled, skipped, silenced.
      */
     public function run(): array
     {
@@ -136,6 +136,7 @@ class PendingConfirmationReminder
         $report['resolved']  = 0;
         $report['cancelled'] = 0;
         $report['skipped']   = 0;
+        $report['silenced']  = 0;
 
         $due = $this->store->findDueForReminder(self::REMINDER_INTERVAL_SECONDS, self::MAX_REMINDERS, self::BATCH_SIZE);
         foreach ($due as $confirmation) {
@@ -143,7 +144,7 @@ class PendingConfirmationReminder
             $report[$outcome]++;
         }
 
-        $this->logToStream('info', 'Pending confirmation reminders: {reminded} reminded, {resolved} resolved, {cancelled} cancelled, {skipped} skipped', $report);
+        $this->logToStream('info', 'Pending confirmation reminders: {reminded} reminded, {resolved} resolved, {cancelled} cancelled, {skipped} skipped, {silenced} silenced (bot authors)', $report);
 
         return $report;
 
@@ -155,7 +156,7 @@ class PendingConfirmationReminder
      *
      * @param PendingConfirmation $confirmation The confirmation.
      *
-     * @return string What happened: reminded, resolved, cancelled or skipped.
+     * @return string What happened: reminded, resolved, cancelled, skipped or silenced.
      */
     private function attempt(PendingConfirmation $confirmation): string
     {
@@ -166,7 +167,7 @@ class PendingConfirmationReminder
             $this->logToStream('warning', 'Pending confirmation {sequence} of {repo}#{pr} failed: {error}', $this->context($confirmation, ['error' => $e->getMessage()]));
         }
 
-        if ($outcome === 'skipped') {
+        if ($outcome === 'skipped' || $outcome === 'silenced') {
             $this->defer($confirmation);
         }
 
@@ -199,7 +200,7 @@ class PendingConfirmationReminder
      *
      * @param PendingConfirmation $confirmation The confirmation.
      *
-     * @return string What happened: reminded, resolved, cancelled or skipped.
+     * @return string What happened: reminded, resolved, cancelled, skipped or silenced.
      */
     private function handle(PendingConfirmation $confirmation): string
     {
@@ -240,7 +241,14 @@ class PendingConfirmationReminder
             return 'resolved';
         }
 
-        $author       = ($pullRequest->user->login ?? $confirmation->author);
+        $author = ($pullRequest->user->login ?? $confirmation->author);
+        if (self::isBot($author, $pullRequest->user->type ?? null) === true) {
+            // A bot can't tick the boxes: keep the confirmation pending (listed, closed out on merge)
+            // but don't mention it in a reminder comment.
+            $this->logToStream('info', 'Not reminding bot {author} of pending confirmation {sequence} on {repo}#{pr}', $this->context($confirmation, ['author' => $author]));
+            return 'silenced';
+        }
+
         $url          = ($comment->html_url ?? $confirmation->url);
         $body         = $this->buildReminder($confirmation, $author, $url);
         $postResponse = doRequestGitHub($token, "{$repoPrefix}/issues/{$confirmation->pullRequestNumber}/comments", ['body' => $body], 'POST');
@@ -255,6 +263,25 @@ class PendingConfirmationReminder
         return 'reminded';
 
     }//end handle()
+
+
+    /**
+     * Whether a pull request author is a bot (GitHub App or bot account), which can't answer a confirmation.
+     *
+     * @param string|null $login The author's login.
+     * @param string|null $type  The author's GitHub account type (`User`, `Bot`, `Organization`), when known.
+     *
+     * @return boolean
+     */
+    public static function isBot(?string $login, ?string $type=null): bool
+    {
+        if ($type !== null && strcasecmp($type, 'Bot') === 0) {
+            return true;
+        }
+
+        return ($login !== null && str_ends_with(strtolower($login), '[bot]') === true);
+
+    }//end isBot()
 
 
     /**
