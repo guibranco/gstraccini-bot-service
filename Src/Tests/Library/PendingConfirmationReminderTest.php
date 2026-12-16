@@ -112,7 +112,7 @@ class PendingConfirmationReminderTest extends TestCase
      *
      * @return void
      */
-    public function testDoesNotRemindWhenThePullRequestAuthorIsABot(): void
+    public function testSkipsBotAuthoredPullRequests(): void
     {
         $this->store->due = [$this->confirmation()];
         $this->github->answer(self::PULL_REQUEST_URL, json_encode(['state' => 'open', 'merged' => false, 'user' => ['login' => 'dependabot[bot]', 'type' => 'Bot']]));
@@ -126,7 +126,7 @@ class PendingConfirmationReminderTest extends TestCase
         $this->assertNotContains('markReminded 5', $this->store->calls, 'No reminder is counted.');
         $this->assertContains('deferReminder 5', $this->store->calls, 'Stays pending, checked again an interval later.');
 
-    }//end testDoesNotRemindWhenThePullRequestAuthorIsABot()
+    }//end testSkipsBotAuthoredPullRequests()
 
 
     /**
@@ -136,12 +136,12 @@ class PendingConfirmationReminderTest extends TestCase
      */
     public function testRecognisesBotAuthors(): void
     {
-        $this->assertTrue(PendingConfirmationReminder::isBot('renovate[bot]'));
-        $this->assertTrue(PendingConfirmationReminder::isBot('Dependabot[BOT]'));
-        $this->assertTrue(PendingConfirmationReminder::isBot('some-app', 'Bot'));
-        $this->assertFalse(PendingConfirmationReminder::isBot('guibranco', 'User'));
-        $this->assertFalse(PendingConfirmationReminder::isBot('botanist'));
-        $this->assertFalse(PendingConfirmationReminder::isBot(null));
+        $this->assertTrue($this->reminder->isBot('renovate[bot]'));
+        $this->assertTrue($this->reminder->isBot('Dependabot[BOT]'));
+        $this->assertTrue($this->reminder->isBot('some-app', 'Bot'));
+        $this->assertFalse($this->reminder->isBot('guibranco', 'User'));
+        $this->assertFalse($this->reminder->isBot('botanist'));
+        $this->assertFalse($this->reminder->isBot(null));
 
     }//end testRecognisesBotAuthors()
 
