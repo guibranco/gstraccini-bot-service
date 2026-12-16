@@ -86,19 +86,14 @@ class MergeConflictTracker
             return MergeConflictNotification::REASON_AUTHOR;
         }
 
-        if ($recreate === null) {
-            return null;
-        }
+        $status  = $recreate?->status();
+        $stalled = ($status === RecreateRequestStatus::ACKNOWLEDGED && $this->isStalled($recreate->lastRequestedAt(), $now) === true);
 
-        if ($recreate->status() === RecreateRequestStatus::GAVE_UP) {
-            return MergeConflictNotification::REASON_RECREATE_UNANSWERED;
-        }
-
-        if ($recreate->status() === RecreateRequestStatus::ACKNOWLEDGED && $this->isStalled($recreate->lastRequestedAt(), $now) === true) {
-            return MergeConflictNotification::REASON_RECREATE_STALLED;
-        }
-
-        return null;
+        return match (true) {
+            $status === RecreateRequestStatus::GAVE_UP => MergeConflictNotification::REASON_RECREATE_UNANSWERED,
+            $stalled => MergeConflictNotification::REASON_RECREATE_STALLED,
+            default => null,
+        };
 
     }//end reason()
 
