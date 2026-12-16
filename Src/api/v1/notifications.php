@@ -1,8 +1,10 @@
 <?php
 
-// Notifications endpoint - lists the user's unread notifications for the UI (those of their
-// installations' repositories, and their own, e.g. integration errors),
-// and lets the UI flag a specific one as read.
+use GuiBranco\GStracciniBot\Library\NotificationListQuery;
+
+// Notifications endpoint - lists the user's notifications for the UI (those of their
+// installations' repositories, and their own, e.g. integration errors), unread by
+// default or read / all with ?status=, and lets the UI flag a specific one as read.
 
 header('Content-Type: application/json');
 
@@ -25,6 +27,7 @@ if (!isset($workerDir) || !is_dir($workerDir)) {
 }
 
 require_once $workerDir . '/Library/DatabaseHandler.php';
+require_once $workerDir . '/Library/NotificationListQuery.php';
 
 $mySqlSecretsFile = $workerDir . '/secrets/mySql.secrets.php';
 if (file_exists($mySqlSecretsFile)) {
@@ -52,6 +55,17 @@ $resourceIndex = array_search('notifications', $segments, true);
 $sequence = $resourceIndex !== false ? ($segments[$resourceIndex + 1] ?? null) : null;
 $isReadAction = $resourceIndex !== false && ($segments[$resourceIndex + 2] ?? null) === 'read';
 
+$notificationQuery = new NotificationListQuery();
+
+// Every action is scoped to a user.
+$userIdInt = $notificationQuery->parseUserId($_GET['userId'] ?? null);
+if ($userIdInt === null) {
+    http_response_code(400);
+    echo json_encode(['error' => 'Missing or invalid userId']);
+    $mysqli->close();
+    exit;
+}
+
 if ($sequence !== null && $isReadAction) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         http_response_code(405);
@@ -69,8 +83,8 @@ if ($sequence !== null && $isReadAction) {
     }
 
     $sequenceInt = (int) $sequence;
-    $stmt = $mysqli->prepare("UPDATE notifications SET IsRead = TRUE, ReadAt = NOW() WHERE Sequence = ? AND IsRead = FALSE");
-    $stmt->bind_param("i", $sequenceInt);
+    $stmt = $mysqli->prepare($notificationQuery->markReadQuery());
+    $stmt->bind_param("iii", $sequenceInt, $userIdInt, $userIdInt);
     $stmt->execute();
     $updated = $stmt->affected_rows === 1;
     $stmt->close();
@@ -95,27 +109,17 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     exit;
 }
 
-$userId = $_GET['userId'] ?? null;
-if ($userId === null || !ctype_digit((string) $userId)) {
+$status = $notificationQuery->parseStatus($_GET['status'] ?? null);
+if ($status === null) {
     http_response_code(400);
-    echo json_encode(['error' => 'Missing or invalid userId']);
+    echo json_encode(['error' => 'Invalid status: use unread, read or all']);
     $mysqli->close();
     exit;
 }
-$userIdInt = (int) $userId;
 
-$stmt = $mysqli->prepare(
-    "SELECT Sequence, RepositoryOwner, RepositoryName, InstallationId, Type, Title, Message, Url,
-        PullRequestId, PullRequestNumber, PullRequestNodeId, IsRead, CreatedAt
-     FROM notifications
-     WHERE IsRead = FALSE
-        AND (
-            InstallationId IN (SELECT InstallationId FROM user_installations WHERE UserId = ? AND RemovedAt IS NULL)
-            OR UserId = ?
-        )
-     ORDER BY CreatedAt DESC"
-);
-$stmt->bind_param("ii", $userIdInt, $userIdInt);
+[$sql, $types] = $notificationQuery->listQuery($status);
+$stmt = $mysqli->prepare($sql);
+$stmt->bind_param($types, ...array_fill(0, strlen($types), $userIdInt));
 $stmt->execute();
 $result = $stmt->get_result();
 
@@ -135,6 +139,7 @@ if ($result) {
             'pullRequestNumber' => $row['PullRequestNumber'] !== null ? (int) $row['PullRequestNumber'] : null,
             'pullRequestNodeId' => $row['PullRequestNodeId'],
             'isRead' => (bool) $row['IsRead'],
+            'readAt' => $row['ReadAt'],
             'createdAt' => $row['CreatedAt'],
         ];
     }
