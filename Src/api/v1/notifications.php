@@ -1,5 +1,7 @@
 <?php
 
+use GuiBranco\GStracciniBot\Library\NotificationListQuery;
+
 // Notifications endpoint - lists the user's notifications for the UI (those of their
 // installations' repositories, and their own, e.g. integration errors), unread by
 // default or read / all with ?status=, and lets the UI flag a specific one as read.
@@ -25,6 +27,7 @@ if (!isset($workerDir) || !is_dir($workerDir)) {
 }
 
 require_once $workerDir . '/Library/DatabaseHandler.php';
+require_once $workerDir . '/Library/NotificationListQuery.php';
 
 $mySqlSecretsFile = $workerDir . '/secrets/mySql.secrets.php';
 if (file_exists($mySqlSecretsFile)) {
@@ -52,36 +55,14 @@ $resourceIndex = array_search('notifications', $segments, true);
 $sequence = $resourceIndex !== false ? ($segments[$resourceIndex + 1] ?? null) : null;
 $isReadAction = $resourceIndex !== false && ($segments[$resourceIndex + 2] ?? null) === 'read';
 
-/**
- * Parses the userId query parameter.
- *
- * @param mixed $userId The raw value.
- * @return int|null The GitHub user id, or null when missing or invalid.
- */
-function parseUserId(mixed $userId): ?int
-{
-    if ($userId === null || !ctype_digit((string) $userId)) {
-        return null;
-    }
-
-    return (int) $userId;
-}
-
 // Every action is scoped to a user.
-$userIdInt = parseUserId($_GET['userId'] ?? null);
+$userIdInt = NotificationListQuery::parseUserId($_GET['userId'] ?? null);
 if ($userIdInt === null) {
     http_response_code(400);
     echo json_encode(['error' => 'Missing or invalid userId']);
     $mysqli->close();
     exit;
 }
-
-// A notification belongs to a user when it is about one of their installations' repositories, or is their own.
-const USER_SCOPE = "(InstallationId IN (SELECT InstallationId FROM user_installations"
-    . " WHERE UserId = ? AND RemovedAt IS NULL) OR UserId = ?)";
-
-// Read notifications are history: only the most recent ones are listed.
-const READ_NOTIFICATIONS_LIMIT = 100;
 
 if ($sequence !== null && $isReadAction) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -100,10 +81,7 @@ if ($sequence !== null && $isReadAction) {
     }
 
     $sequenceInt = (int) $sequence;
-    $stmt = $mysqli->prepare(
-        "UPDATE notifications SET IsRead = TRUE, ReadAt = NOW()
-         WHERE Sequence = ? AND IsRead = FALSE AND " . USER_SCOPE
-    );
+    $stmt = $mysqli->prepare(NotificationListQuery::markReadQuery());
     $stmt->bind_param("iii", $sequenceInt, $userIdInt, $userIdInt);
     $stmt->execute();
     $updated = $stmt->affected_rows === 1;
@@ -129,31 +107,17 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     exit;
 }
 
-$status = $_GET['status'] ?? 'unread';
-if (!in_array($status, ['unread', 'read', 'all'], true)) {
+$status = NotificationListQuery::parseStatus($_GET['status'] ?? null);
+if ($status === null) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid status: use unread, read or all']);
     $mysqli->close();
     exit;
 }
 
-$columns = "SELECT Sequence, RepositoryOwner, RepositoryName, InstallationId, Type, Title, Message, Url,
-        PullRequestId, PullRequestNumber, PullRequestNodeId, IsRead, ReadAt, CreatedAt
-     FROM notifications";
-$unreadQuery = "$columns WHERE IsRead = FALSE AND " . USER_SCOPE;
-$readQuery = "$columns WHERE IsRead = TRUE AND " . USER_SCOPE
-    . " ORDER BY ReadAt DESC LIMIT " . READ_NOTIFICATIONS_LIMIT;
-
-if ($status === 'unread') {
-    $stmt = $mysqli->prepare("$unreadQuery ORDER BY CreatedAt DESC");
-    $stmt->bind_param("ii", $userIdInt, $userIdInt);
-} elseif ($status === 'read') {
-    $stmt = $mysqli->prepare($readQuery);
-    $stmt->bind_param("ii", $userIdInt, $userIdInt);
-} else {
-    $stmt = $mysqli->prepare("SELECT * FROM (($unreadQuery) UNION ALL ($readQuery)) AS listed ORDER BY CreatedAt DESC");
-    $stmt->bind_param("iiii", $userIdInt, $userIdInt, $userIdInt, $userIdInt);
-}
+[$sql, $types] = NotificationListQuery::listQuery($status);
+$stmt = $mysqli->prepare($sql);
+$stmt->bind_param($types, ...array_fill(0, strlen($types), $userIdInt));
 $stmt->execute();
 $result = $stmt->get_result();
 
