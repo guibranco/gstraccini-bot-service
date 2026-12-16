@@ -401,7 +401,10 @@ const ACTION_TYPE_PULL_REQUEST_READY_TO_MERGE = "pull_request_ready_to_merge";
 
 /**
  * Creates a "ready to merge" notification and pending action for a pull request,
- * unless an unread one already exists for the same pull request.
+ * unless one already exists for the same pull request. A read one counts too: it
+ * stays read while the pull request is open, instead of coming back as unread each
+ * time the pull request is checked again. It goes once the pull request is closed
+ * or merged (see removeUnreadActionsForPullRequest()).
  *
  * @param object $pullRequest The queued pull request event (RepositoryOwner, RepositoryName).
  * @param object $pullRequestUpdated The freshly fetched pull request data from the GitHub API.
@@ -411,7 +414,7 @@ function createReadyToMergeAction($pullRequest, $pullRequestUpdated): void
 {
     $mysqli = connectToDatabase();
 
-    $sql = "SELECT Sequence FROM notifications WHERE PullRequestNodeId = ? AND Type = ? AND IsRead = FALSE";
+    $sql = "SELECT Sequence FROM notifications WHERE PullRequestNodeId = ? AND Type = ? LIMIT 1";
     $stmt = $mysqli->prepare($sql);
     $nodeId = $pullRequestUpdated->node_id;
     $type = ACTION_TYPE_PULL_REQUEST_READY_TO_MERGE;
@@ -484,9 +487,15 @@ function createReadyToMergeAction($pullRequest, $pullRequestUpdated): void
 }
 
 /**
- * Removes unread notifications (and their cascaded pending actions) for a pull request.
- * Called when a pull request is closed or merged, so stale actions don't linger
- * once they are no longer actionable. Read items are left untouched as history.
+ * Removes the notifications (and their cascaded pending actions) that no longer hold once a
+ * pull request is closed or merged, so stale actions don't linger once they are no longer
+ * actionable:
+ *
+ * - every unread notification of the pull request;
+ * - its "ready to merge" notifications, read ones included: a read one stays listed only while
+ *   the pull request is still open, so it leaves the website's Read tab once it is merged.
+ *
+ * Other read notifications are left untouched as history.
  *
  * @param string $pullRequestNodeId The GraphQL node ID of the pull request.
  * @return void
@@ -495,9 +504,10 @@ function removeUnreadActionsForPullRequest($pullRequestNodeId): void
 {
     $mysqli = connectToDatabase();
 
-    $sql = "DELETE FROM notifications WHERE PullRequestNodeId = ? AND IsRead = FALSE";
+    $sql = "DELETE FROM notifications WHERE PullRequestNodeId = ? AND (IsRead = FALSE OR Type = ?)";
     $stmt = $mysqli->prepare($sql);
-    $stmt->bind_param("s", $pullRequestNodeId);
+    $type = ACTION_TYPE_PULL_REQUEST_READY_TO_MERGE;
+    $stmt->bind_param("ss", $pullRequestNodeId, $type);
     $stmt->execute();
 
     $stmt->close();
