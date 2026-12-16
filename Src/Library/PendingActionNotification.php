@@ -12,8 +12,6 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 abstract class PendingActionNotification
 {
-
-
     /**
      * Creates the notification.
      *
