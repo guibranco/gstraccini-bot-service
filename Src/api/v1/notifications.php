@@ -53,22 +53,27 @@ $sequence = $resourceIndex !== false ? ($segments[$resourceIndex + 1] ?? null) :
 $isReadAction = $resourceIndex !== false && ($segments[$resourceIndex + 2] ?? null) === 'read';
 
 /**
- * Reads the userId query parameter, or answers 400 and stops when it is missing or invalid.
+ * Parses the userId query parameter.
  *
- * @param mysqli $mysqli Connection to close before stopping.
- * @return int The GitHub user id.
+ * @param mixed $userId The raw value.
+ * @return int|null The GitHub user id, or null when missing or invalid.
  */
-function requireUserId(mysqli $mysqli): int
+function parseUserId(mixed $userId): ?int
 {
-    $userId = $_GET['userId'] ?? null;
     if ($userId === null || !ctype_digit((string) $userId)) {
-        http_response_code(400);
-        echo json_encode(['error' => 'Missing or invalid userId']);
-        $mysqli->close();
-        exit;
+        return null;
     }
 
     return (int) $userId;
+}
+
+// Every action is scoped to a user.
+$userIdInt = parseUserId($_GET['userId'] ?? null);
+if ($userIdInt === null) {
+    http_response_code(400);
+    echo json_encode(['error' => 'Missing or invalid userId']);
+    $mysqli->close();
+    exit;
 }
 
 // A notification belongs to a user when it is about one of their installations' repositories, or is their own.
@@ -94,7 +99,6 @@ if ($sequence !== null && $isReadAction) {
     }
 
     $sequenceInt = (int) $sequence;
-    $userIdInt = requireUserId($mysqli);
     $stmt = $mysqli->prepare(
         "UPDATE notifications SET IsRead = TRUE, ReadAt = NOW()
          WHERE Sequence = ? AND IsRead = FALSE AND " . USER_SCOPE
@@ -123,8 +127,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     $mysqli->close();
     exit;
 }
-
-$userIdInt = requireUserId($mysqli);
 
 $status = $_GET['status'] ?? 'unread';
 if (!in_array($status, ['unread', 'read', 'all'], true)) {
