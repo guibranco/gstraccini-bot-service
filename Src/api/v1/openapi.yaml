@@ -288,7 +288,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReadAck'
         '400':
-          description: Invalid sequence
+          description: Invalid sequence, or missing or invalid userId
           content:
             application/json:
               schema:
@@ -379,8 +379,11 @@ paths:
                 $ref: '#/components/schemas/Error'
   /notifications/:
     get:
-      summary: List unread notifications
-      description: Returns notifications that have not yet been read, scoped to the installations the given user has access to
+      summary: List notifications
+      description: >-
+        Returns the user's notifications, scoped to the installations the given user has access to
+        (and their own). Unread ones by default; `status=read` lists the 100 most recently read,
+        `status=all` lists both, newest first.
       operationId: getNotifications
       tags:
         - Notifications
@@ -393,9 +396,17 @@ paths:
           description: GitHub user ID to scope notifications to (via the user's assigned installations)
           schema:
             type: integer
+        - name: status
+          in: query
+          required: false
+          description: Which notifications to list
+          schema:
+            type: string
+            enum: [unread, read, all]
+            default: unread
       responses:
         '200':
-          description: List of unread notifications
+          description: List of notifications
           content:
             application/json:
               schema:
@@ -403,7 +414,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Notification'
         '400':
-          description: Missing or invalid userId
+          description: Missing or invalid userId, or invalid status
           content:
             application/json:
               schema:
@@ -435,7 +446,9 @@ paths:
   /notifications/{sequence}/read/:
     post:
       summary: Mark a notification as read
-      description: Flags a notification as read so it stops showing up in the unread list
+      description: >-
+        Flags a notification as read so it moves from the unread list to the read one.
+        Only a notification the given user can see is flagged; any other answers 404.
       operationId: markNotificationRead
       tags:
         - Notifications
@@ -446,6 +459,12 @@ paths:
           in: path
           required: true
           description: Sequence identifier of the notification
+          schema:
+            type: integer
+        - name: userId
+          in: query
+          required: true
+          description: GitHub user ID the notification must belong to (via the user's assigned installations, or their own)
           schema:
             type: integer
       responses:
@@ -1526,6 +1545,11 @@ components:
         isRead:
           type: boolean
           example: false
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the notification was read; null while unread
         createdAt:
           type: string
           format: date-time
