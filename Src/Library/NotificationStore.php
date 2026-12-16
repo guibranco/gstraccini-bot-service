@@ -143,12 +143,13 @@ class NotificationStore
 
             if ($existing !== null) {
                 $sequence = (int) $existing['Sequence'];
-                $stmt     = $mysqli->prepare("UPDATE {$table} SET Title = ?, Message = ?, CreatedAt = NOW() WHERE Sequence = ?");
-                $stmt->bind_param('ssi', $title, $notification->message, $sequence);
+                // The installation is refreshed too: a repository reinstalled since keeps its item listed.
+                $stmt     = $mysqli->prepare("UPDATE {$table} SET Title = ?, Message = ?, InstallationId = ?, CreatedAt = NOW() WHERE Sequence = ?");
+                $stmt->bind_param('ssii', $title, $notification->message, $notification->installationId, $sequence);
                 $this->run($stmt)->close();
 
-                $stmt = $mysqli->prepare("UPDATE pending_actions SET Title = ?, Description = ?, CreatedAt = NOW() WHERE NotificationSequence = ? AND IsRead = FALSE");
-                $stmt->bind_param('ssi', $title, $notification->message, $sequence);
+                $stmt = $mysqli->prepare("UPDATE pending_actions SET Title = ?, Description = ?, InstallationId = ?, CreatedAt = NOW() WHERE NotificationSequence = ? AND IsRead = FALSE");
+                $stmt->bind_param('ssii', $title, $notification->message, $notification->installationId, $sequence);
                 $updated = $this->run($stmt)->affected_rows;
                 $stmt->close();
 
@@ -214,6 +215,9 @@ class NotificationStore
         $mysqli = connectToDatabase();
 
         try {
+            // Both rows go together, so the notification and pending action views never disagree.
+            $mysqli->begin_transaction();
+
             // A pending action read on its own (its notification still unread) or left behind by a read
             // notification goes too: nothing waits any more.
             $stmt = $mysqli->prepare("DELETE FROM pending_actions WHERE ActionType = ? AND Url = ? AND IsRead = FALSE");
@@ -223,6 +227,11 @@ class NotificationStore
             $stmt = $mysqli->prepare("DELETE FROM {$table} WHERE Type = ? AND Url = ? AND IsRead = FALSE");
             $stmt->bind_param('ss', $type, $url);
             $this->run($stmt)->close();
+
+            $mysqli->commit();
+        } catch (\Throwable $e) {
+            $mysqli->rollback();
+            throw $e;
         } finally {
             $mysqli->close();
         }
