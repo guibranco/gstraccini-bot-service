@@ -288,7 +288,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReadAck'
         '400':
-          description: Invalid sequence, or missing or invalid userId
+          description: Invalid sequence
           content:
             application/json:
               schema:
@@ -475,7 +475,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReadAck'
         '400':
-          description: Invalid sequence
+          description: Invalid sequence, or missing or invalid userId
           content:
             application/json:
               schema:
@@ -1545,11 +1545,6 @@ components:
         isRead:
           type: boolean
           example: false
-        readAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the notification was read; null while unread
         createdAt:
           type: string
           format: date-time
@@ -1652,6 +1647,11 @@ components:
         isRead:
           type: boolean
           example: false
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the notification was read; null while unread
         createdAt:
           type: string
           format: date-time
