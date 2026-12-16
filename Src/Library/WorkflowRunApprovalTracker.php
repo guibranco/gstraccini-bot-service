@@ -138,7 +138,7 @@ class WorkflowRunApprovalTracker
     public function resolve(string $owner, string $repo, int $runId): bool
     {
         try {
-            $this->store->deleteUnreadPendingAction($this->runUrl($owner, $repo, $runId));
+            $this->store->deleteUnreadPendingAction($this->runUrl($owner, $repo, $runId), WorkflowRunApprovalNotification::TYPE);
 
             return true;
         } catch (Throwable $e) {

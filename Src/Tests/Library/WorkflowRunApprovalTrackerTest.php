@@ -214,7 +214,7 @@ class WorkflowRunApprovalTrackerTest extends TestCase
      */
     public function testRunNoLongerWaitingIsResolved(): void
     {
-        $this->store->pendingActions[self::RUN_URL] = new WorkflowRunApprovalNotification("owner", "repo", 1, self::RUN_URL, "t", "m");
+        $this->store->pendingActions[self::RUN_URL] = new WorkflowRunApprovalNotification("owner", "repo", 1, self::RUN_URL, "t", "m", null, null, null);
         $this->workflowRun("in_progress", null);
 
         $outcome = $this->tracker->track(FakeGitHub::TOKEN, "owner", "repo", self::RUN_ID, self::INSTALLATION_ID);
@@ -232,7 +232,7 @@ class WorkflowRunApprovalTrackerTest extends TestCase
      */
     public function testDeletedRunIsResolved(): void
     {
-        $this->store->pendingActions[self::RUN_URL] = new WorkflowRunApprovalNotification("owner", "repo", 1, self::RUN_URL, "t", "m");
+        $this->store->pendingActions[self::RUN_URL] = new WorkflowRunApprovalNotification("owner", "repo", 1, self::RUN_URL, "t", "m", null, null, null);
         $this->github->fail("actions/runs/".self::RUN_ID, 404);
 
         $outcome = $this->tracker->track(FakeGitHub::TOKEN, "owner", "repo", self::RUN_ID, self::INSTALLATION_ID);

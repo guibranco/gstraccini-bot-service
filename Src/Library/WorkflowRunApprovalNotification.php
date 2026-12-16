@@ -10,7 +10,7 @@ namespace GuiBranco\GStracciniBot\Library;
  * A run is identified by its link: one item per run, whichever pull request
  * it belongs to (a run of a push to a protected branch has none).
  */
-class WorkflowRunApprovalNotification
+class WorkflowRunApprovalNotification extends PendingActionNotification
 {
     /** The notification type and pending action type. */
     public const TYPE = "workflow_run_approval";
@@ -23,31 +23,15 @@ class WorkflowRunApprovalNotification
 
 
     /**
-     * Creates the notification.
+     * The notification type and pending action type.
      *
-     * @param string      $owner             Repository owner.
-     * @param string      $repo              Repository name.
-     * @param int         $installationId    The GitHub App installation.
-     * @param string      $url               The run's link, which identifies it.
-     * @param string      $title             The title (at most 255 characters are kept).
-     * @param string      $message           The message, in Markdown.
-     * @param int|null    $pullRequestId     The pull request's id, when the run belongs to one.
-     * @param int|null    $pullRequestNumber The pull request's number.
-     * @param string|null $pullRequestNodeId The pull request's GraphQL node id.
+     * @return string
      */
-    public function __construct(
-        public readonly string $owner,
-        public readonly string $repo,
-        public readonly int $installationId,
-        public readonly string $url,
-        public readonly string $title,
-        public readonly string $message,
-        public readonly ?int $pullRequestId = null,
-        public readonly ?int $pullRequestNumber = null,
-        public readonly ?string $pullRequestNodeId = null
-    ) {
+    public function type(): string
+    {
+        return self::TYPE;
 
-    }//end __construct()
+    }//end type()
 
 
 }//end class
