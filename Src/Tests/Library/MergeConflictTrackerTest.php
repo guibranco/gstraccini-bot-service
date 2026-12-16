@@ -202,7 +202,7 @@ class MergeConflictTrackerTest extends TestCase
         $this->assertSame([], $this->store->pendingActions);
 
         $runUrl = "https://github.com/o/r/actions/runs/1";
-        $this->store->pendingActions[$runUrl] = new WorkflowRunApprovalNotification("o", "r", 1, $runUrl, "t", "m");
+        $this->store->pendingActions[$runUrl] = new WorkflowRunApprovalNotification("o", "r", 1, $runUrl, "t", "m", null, null, null);
         $this->store->deleteUnreadPendingAction($runUrl, MergeConflictNotification::TYPE);
         $this->assertArrayHasKey($runUrl, $this->store->pendingActions);
 

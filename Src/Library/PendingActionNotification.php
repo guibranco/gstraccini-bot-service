@@ -25,7 +25,7 @@ abstract class PendingActionNotification
      * @param string      $url               The link, which identifies the item within its type.
      * @param string      $title             The title (at most 255 characters are kept).
      * @param string      $message           The message, in Markdown.
-     * @param int|null    $pullRequestId     The pull request's id, when it belongs to one.
+     * @param int|null    $pullRequestId     The pull request's id, null when it belongs to none.
      * @param int|null    $pullRequestNumber The pull request's number.
      * @param string|null $pullRequestNodeId The pull request's GraphQL node id.
      */
@@ -36,9 +36,9 @@ abstract class PendingActionNotification
         public readonly string $url,
         public readonly string $title,
         public readonly string $message,
-        public readonly ?int $pullRequestId=null,
-        public readonly ?int $pullRequestNumber=null,
-        public readonly ?string $pullRequestNodeId=null
+        public readonly ?int $pullRequestId,
+        public readonly ?int $pullRequestNumber,
+        public readonly ?string $pullRequestNodeId
     ) {
 
     }//end __construct()

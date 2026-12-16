@@ -202,13 +202,13 @@ class NotificationStore
      * notifications are left alone as history.
      *
      * @param string $url  The item's link.
-     * @param string $type The notification type (default: a workflow run awaiting approval).
+     * @param string $type The notification type (e.g. WorkflowRunApprovalNotification::TYPE).
      *
      * @return void
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function deleteUnreadPendingAction(string $url, string $type=WorkflowRunApprovalNotification::TYPE): void
+    public function deleteUnreadPendingAction(string $url, string $type): void
     {
         $table  = self::TABLE;
         $url    = mb_substr($url, 0, 500);

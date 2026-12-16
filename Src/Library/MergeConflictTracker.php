@@ -42,11 +42,11 @@ class MergeConflictTracker
     /**
      * Sets up the tracker.
      *
-     * @param NotificationStore|null $store Where the items are kept (default: the database).
+     * @param NotificationStore $store Where the items are kept.
      */
-    public function __construct(?NotificationStore $store=null)
+    public function __construct(NotificationStore $store)
     {
-        $this->store = ($store ?? new NotificationStore());
+        $this->store = $store;
 
     }//end __construct()
 

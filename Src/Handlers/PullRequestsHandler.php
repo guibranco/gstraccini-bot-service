@@ -13,6 +13,7 @@ use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
 use GuiBranco\GStracciniBot\Library\MergeConflictTracker;
+use GuiBranco\GStracciniBot\Library\NotificationStore;
 use GuiBranco\GStracciniBot\Library\OwnerCredentials;
 use GuiBranco\GStracciniBot\Library\OwnerTokenResolver;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
@@ -165,7 +166,7 @@ class PullRequestsHandler implements IHandler
      */
     private function mergeConflicts(): MergeConflictTracker
     {
-        $this->mergeConflicts ??= new MergeConflictTracker();
+        $this->mergeConflicts ??= new MergeConflictTracker(new NotificationStore());
 
         return $this->mergeConflicts;
 

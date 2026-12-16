@@ -7,7 +7,6 @@ use GuiBranco\GStracciniBot\Library\NotificationStore;
 use GuiBranco\GStracciniBot\Library\PendingActionNotification;
 use GuiBranco\GStracciniBot\Library\PullRequestNotification;
 use GuiBranco\GStracciniBot\Library\UserNotification;
-use GuiBranco\GStracciniBot\Library\WorkflowRunApprovalNotification;
 
 /**
  * Notification store whose table is an in-memory list.
@@ -156,7 +155,7 @@ class InMemoryNotificationStore extends NotificationStore
      *
      * @throws DatabaseException When the database is down.
      */
-    public function deleteUnreadPendingAction(string $url, string $type=WorkflowRunApprovalNotification::TYPE): void
+    public function deleteUnreadPendingAction(string $url, string $type): void
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");
