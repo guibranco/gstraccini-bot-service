@@ -3,7 +3,10 @@
 namespace GuiBranco\GStracciniBot\Tests\Handlers;
 
 use GuiBranco\GStracciniBot\Handlers\PullRequestsHandler;
+use GuiBranco\GStracciniBot\Library\MergeConflictNotification;
+use GuiBranco\GStracciniBot\Library\MergeConflictTracker;
 use GuiBranco\GStracciniBot\Tests\Library\FakeGitHub;
+use GuiBranco\GStracciniBot\Tests\Library\InMemoryNotificationStore;
 use GuiBranco\GStracciniBot\Tests\Library\RecreateRequestFixtures;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
@@ -21,6 +24,8 @@ class PullRequestsHandlerConflictsTest extends TestCase
     private const DEPENDABOT_REQUEST = "<!--GStraccini:3e235d6b741b467bd5b06da1615c41b076cb1c0c-->\n@dependabot recreate";
 
     /** The delivery the pull request is being processed for. */
+    private const PR_URL = "https://github.com/owner/repo/pull/350";
+
     private const DELIVERY_ID = "00000000-0000-0000-0000-000000000000";
 
     /**
@@ -51,6 +56,8 @@ class PullRequestsHandlerConflictsTest extends TestCase
      */
     private PullRequestsHandler $handler;
 
+    private InMemoryNotificationStore $store;
+
 
     /**
      * Starts each test with a GitHub that knows nothing and a log stream
@@ -66,7 +73,8 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $this->fixtures = new RecreateRequestFixtures();
         $this->warnings = new LogStreamSpy();
         $logStream = $this->warnings;
-        $this->handler = new PullRequestsHandler();
+        $this->store = new InMemoryNotificationStore();
+        $this->handler = new PullRequestsHandler(null, null, null, new MergeConflictTracker($this->store));
 
     }//end setUp()
 
@@ -99,7 +107,10 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $pullRequest->Number = 350;
         $pullRequest->Sender = $sender;
         $pullRequest->DeliveryIdText = self::DELIVERY_ID;
+        $pullRequest->InstallationId = 42;
         $pullRequestUpdated = new stdClass();
+        $pullRequestUpdated->number = 350;
+        $pullRequestUpdated->html_url = self::PR_URL;
         $pullRequestUpdated->mergeable = ($mergeableState === "clean");
         $pullRequestUpdated->mergeable_state = $mergeableState;
         $pullRequestUpdated->head = new stdClass();
@@ -128,12 +139,14 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $this->assertSame([self::DEPENDABOT_REQUEST], $this->github->posted());
         $this->assertSame(["notice: PR owner/repo#350 has conflicts — asking dependabot[bot] to recreate it"], $output);
         $this->assertSame([], $this->warnings->warnings());
+        $this->assertSame([], $this->store->pendingActions);
 
     }//end testRequestsTheRecreateOfAConflictingDependabotPullRequest()
 
 
     /**
-     * A request Dependabot acknowledged is reported and left alone.
+     * A request Dependabot acknowledged is reported and not posted again; one acknowledged over a
+     * day ago whose pull request still conflicts on the same commit gets a pending action.
      *
      * @return void
      */
@@ -145,8 +158,11 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $output = $this->resolveConflicts("dependabot[bot]", "dirty");
 
         $this->assertSame([], $this->github->posted());
-        $this->assertSame("info: PR owner/repo#350 recreate request: Already requested to recreate", end($output));
+        $this->assertContains("info: PR owner/repo#350 recreate request: Already requested to recreate", $output);
         $this->assertSame([], $this->warnings->warnings());
+        // Acknowledged weeks ago and still conflicting on the same commit: the recreate went nowhere.
+        $this->assertSame("notice: PR owner/repo#350 has merge conflicts that need manual resolution (recreate_stalled) — pending action logged", end($output));
+        $this->assertArrayHasKey(self::PR_URL, $this->store->pendingActions);
 
     }//end testReportsARequestTheDependencyBotAcknowledged()
 
@@ -199,6 +215,8 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $this->assertCount(1, $warnings);
         $this->assertSame('PR {repo}#{pr} still has conflicts — {requests} recreate requests were never acknowledged, giving up', $warnings[0]["message"]);
         $this->assertSame(3, $warnings[0]["context"]["requests"]);
+        $this->assertContains("notice: PR owner/repo#350 has merge conflicts that need manual resolution (recreate_unanswered) — pending action logged", $output);
+        $this->assertSame(MergeConflictNotification::TYPE, $this->store->pendingActions[self::PR_URL]->type());
 
     }//end testGivesUpWithAWarningAfterThreeRequestsNobodyAnswered()
 
@@ -216,25 +234,37 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $warnings = $this->warnings->warnings();
 
         $this->assertSame([], $this->github->requests());
-        $this->assertSame(["warning: PR owner/repo#350 has conflicts"], $output);
+        $this->assertSame(
+            [
+                "warning: PR owner/repo#350 has conflicts",
+                "notice: PR owner/repo#350 has merge conflicts that need manual resolution (author) — pending action logged",
+            ],
+            $output
+        );
         $this->assertCount(1, $warnings);
         $this->assertSame('PR {repo}#{pr} has conflicts', $warnings[0]["message"]);
+        $this->assertArrayHasKey(self::PR_URL, $this->store->pendingActions);
 
     }//end testLeavesAConflictingPullRequestFromAPersonAlone()
 
 
     /**
-     * A pull request without conflicts needs nothing.
+     * A pull request without conflicts needs nothing, and an earlier conflict item is withdrawn.
      *
      * @return void
      */
     public function testDoesNothingWhenThereAreNoConflicts(): void
     {
+        $this->resolveConflicts("guibranco", "dirty");
+        $this->warnings = new LogStreamSpy();
+        $GLOBALS["logStream"] = $this->warnings;
+
         $output = $this->resolveConflicts("dependabot[bot]", "clean");
 
         $this->assertSame([], $this->github->requests());
         $this->assertSame(["debug: PR owner/repo#350 has no conflicts"], $output);
         $this->assertSame([], $this->warnings->warnings());
+        $this->assertSame([], $this->store->pendingActions, "the item of the conflicts that are gone is withdrawn");
 
     }//end testDoesNothingWhenThereAreNoConflicts()
 

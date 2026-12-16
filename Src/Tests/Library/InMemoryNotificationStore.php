@@ -4,6 +4,7 @@ namespace GuiBranco\GStracciniBot\Tests\Library;
 
 use GuiBranco\GStracciniBot\Library\DatabaseException;
 use GuiBranco\GStracciniBot\Library\NotificationStore;
+use GuiBranco\GStracciniBot\Library\PendingActionNotification;
 use GuiBranco\GStracciniBot\Library\PullRequestNotification;
 use GuiBranco\GStracciniBot\Library\UserNotification;
 use GuiBranco\GStracciniBot\Library\WorkflowRunApprovalNotification;
@@ -35,9 +36,9 @@ class InMemoryNotificationStore extends NotificationStore
     public int $updates = 0;
 
     /**
-     * The unread workflow run approval items (notification and pending action), keyed by run link.
+     * The unread items with a pending action (notification and pending action), keyed by link.
      *
-     * @var WorkflowRunApprovalNotification[]
+     * @var PendingActionNotification[]
      */
     public array $pendingActions = [];
 
@@ -122,15 +123,15 @@ class InMemoryNotificationStore extends NotificationStore
 
 
     /**
-     * Keeps the run's item, replacing its unread one.
+     * Keeps the item, replacing the unread one of its link.
      *
-     * @param WorkflowRunApprovalNotification $notification The notification.
+     * @param PendingActionNotification $notification The notification.
      *
      * @return void
      *
      * @throws DatabaseException When the database is down.
      */
-    public function upsertUnreadPendingAction(WorkflowRunApprovalNotification $notification): void
+    public function upsertUnreadPendingAction(PendingActionNotification $notification): void
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");
@@ -146,21 +147,24 @@ class InMemoryNotificationStore extends NotificationStore
 
 
     /**
-     * Drops the run's unread item.
+     * Drops the unread item of that link and type.
      *
-     * @param string $url The run's link.
+     * @param string $url  The item's link.
+     * @param string $type The notification type.
      *
      * @return void
      *
      * @throws DatabaseException When the database is down.
      */
-    public function deleteUnreadPendingAction(string $url): void
+    public function deleteUnreadPendingAction(string $url, string $type = WorkflowRunApprovalNotification::TYPE): void
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");
         }
 
-        unset($this->pendingActions[$url]);
+        if (isset($this->pendingActions[$url]) === true && $this->pendingActions[$url]->type() === $type) {
+            unset($this->pendingActions[$url]);
+        }
 
     }//end deleteUnreadPendingAction()
 

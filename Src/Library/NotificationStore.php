@@ -115,20 +115,20 @@ class NotificationStore
 
 
     /**
-     * Adds a workflow run's approval notification with its pending action or, when the run already has
-     * an unread one, updates both instead (moved to the top of the list), so a run seen twice while it
-     * waits doesn't pile up items.
+     * Adds a notification with its pending action (e.g. a workflow run awaiting approval, a pull request
+     * with merge conflicts) or, when its link already has an unread one of the same type, updates both
+     * instead (moved to the top of the list), so an item seen twice while it waits doesn't pile up.
      *
-     * @param WorkflowRunApprovalNotification $notification The notification.
+     * @param PendingActionNotification $notification The notification.
      *
      * @return void
      *
      * @throws DatabaseException When the database can't be read or written.
      */
-    public function upsertUnreadPendingAction(WorkflowRunApprovalNotification $notification): void
+    public function upsertUnreadPendingAction(PendingActionNotification $notification): void
     {
         $table  = self::TABLE;
-        $type   = WorkflowRunApprovalNotification::TYPE;
+        $type   = $notification->type();
         $title  = mb_substr($notification->title, 0, 255);
         $url    = mb_substr($notification->url, 0, 500);
         $mysqli = connectToDatabase();
@@ -196,19 +196,20 @@ class NotificationStore
 
 
     /**
-     * Removes the unread notification and pending action of a workflow run: it no longer waits on
-     * anyone (approved, rejected, or done). Read notifications are left alone as history.
+     * Removes the unread notification and pending action of an item that no longer waits on anyone
+     * (e.g. a run approved, rejected or done; a pull request whose conflicts are gone). Read
+     * notifications are left alone as history.
      *
-     * @param string $url The run's link.
+     * @param string $url  The item's link.
+     * @param string $type The notification type (default: a workflow run awaiting approval).
      *
      * @return void
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function deleteUnreadPendingAction(string $url): void
+    public function deleteUnreadPendingAction(string $url, string $type = WorkflowRunApprovalNotification::TYPE): void
     {
         $table  = self::TABLE;
-        $type   = WorkflowRunApprovalNotification::TYPE;
         $url    = mb_substr($url, 0, 500);
         $mysqli = connectToDatabase();
 
@@ -234,17 +235,17 @@ class NotificationStore
      *
      * @param \mysqli                         $mysqli       The open connection.
      * @param int                             $sequence     The notification's sequence.
-     * @param WorkflowRunApprovalNotification $notification The notification.
-     * @param string                          $title        Its title, cut to the column's size.
-     * @param string                          $url          Its link, cut to the column's size.
+     * @param PendingActionNotification $notification The notification.
+     * @param string                    $title        Its title, cut to the column's size.
+     * @param string                    $url          Its link, cut to the column's size.
      *
      * @return void
      *
      * @throws DatabaseException When the database can't be written.
      */
-    private function insertPendingAction(\mysqli $mysqli, int $sequence, WorkflowRunApprovalNotification $notification, string $title, string $url): void
+    private function insertPendingAction(\mysqli $mysqli, int $sequence, PendingActionNotification $notification, string $title, string $url): void
     {
-        $type = WorkflowRunApprovalNotification::TYPE;
+        $type = $notification->type();
         $stmt = $mysqli->prepare(
             "INSERT INTO pending_actions
                 (`NotificationSequence`, `RepositoryOwner`, `RepositoryName`, `InstallationId`, `ActionType`, `Title`,

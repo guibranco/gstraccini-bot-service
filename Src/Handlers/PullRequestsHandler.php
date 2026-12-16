@@ -12,6 +12,7 @@ use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
+use GuiBranco\GStracciniBot\Library\MergeConflictTracker;
 use GuiBranco\GStracciniBot\Library\OwnerCredentials;
 use GuiBranco\GStracciniBot\Library\OwnerTokenResolver;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
@@ -19,6 +20,7 @@ use GuiBranco\GStracciniBot\Library\PendingConfirmationTracker;
 use GuiBranco\GStracciniBot\Library\PullRequestCodeScanner;
 use GuiBranco\GStracciniBot\Library\PullRequestHeadWatcher;
 use GuiBranco\GStracciniBot\Library\PullRequestSizeLabeler;
+use GuiBranco\GStracciniBot\Library\RecreateRequestStatus;
 use GuiBranco\GStracciniBot\Library\RecreateRequester;
 use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\ReviewEffortEstimator;
@@ -102,6 +104,13 @@ class PullRequestsHandler implements IHandler
     private TrustedSenders $trustedSenders;
 
     /**
+     * Keeps the pending actions of the pull requests whose conflicts need someone, created on first use.
+     *
+     * @var MergeConflictTracker|null
+     */
+    private ?MergeConflictTracker $mergeConflicts;
+
+    /**
      * The diff of the pull request being processed, fetched once and shared by the checks that read it.
      *
      * @var Response|null
@@ -125,8 +134,9 @@ class PullRequestsHandler implements IHandler
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null, ?MergeConflictTracker $mergeConflicts = null)
     {
+        $this->mergeConflicts       = $mergeConflicts;
         $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
         $this->pendingConfirmations = $pendingConfirmations;
         $this->trustedSenders       = ($trustedSenders ?? new TrustedSenders());
@@ -146,6 +156,20 @@ class PullRequestsHandler implements IHandler
         return $this->pendingConfirmations;
 
     }//end pendingConfirmations()
+
+
+    /**
+     * The tracker of merge conflicts that need someone, created on first use.
+     *
+     * @return MergeConflictTracker
+     */
+    private function mergeConflicts(): MergeConflictTracker
+    {
+        $this->mergeConflicts ??= new MergeConflictTracker();
+
+        return $this->mergeConflicts;
+
+    }//end mergeConflicts()
 
 
     /**
@@ -2219,6 +2243,43 @@ class PullRequestsHandler implements IHandler
         }
     }
 
+    /**
+     * Logs (or withdraws) the pending action of a conflicting pull request, depending on whether
+     * someone has to resolve its conflicts (see MergeConflictTracker).
+     *
+     * @param array                      $metadata           The repository's metadata (owner, repo).
+     * @param object                     $pullRequest        The pull request as stored (Sender, Number, InstallationId).
+     * @param object                     $pullRequestUpdated The pull request as GitHub returns it.
+     * @param RecreateRequestStatus|null $recreate           Where the recreate request stood (dependency bots only).
+     *
+     * @return void
+     */
+    private function trackMergeConflict(array $metadata, object $pullRequest, object $pullRequestUpdated, ?RecreateRequestStatus $recreate): void
+    {
+        global $logStream;
+
+        $reason = $this->mergeConflicts()->track(
+            $metadata["owner"],
+            $metadata["repo"],
+            (int) $pullRequest->InstallationId,
+            $pullRequestUpdated,
+            (string) $pullRequest->Sender,
+            $recreate,
+            new DateTimeImmutable()
+        );
+
+        if ($reason !== null) {
+            $logStream?->notice(
+                'PR {repo}#{pr} has merge conflicts that need manual resolution ({reason}) — pending action logged',
+                (new LogContext(repo: "{$metadata['owner']}/{$metadata['repo']}", pr: $pullRequest->Number, reason: $reason, sender: $pullRequest->Sender))->toArray(),
+                "pull_requests",
+                $pullRequest->DeliveryIdText
+            );
+        }
+
+    }//end trackMergeConflict()
+
+
     private function resolveConflicts($metadata, $pullRequest, $pullRequestUpdated)
     {
         global $logStream;
@@ -2231,6 +2292,7 @@ class PullRequestsHandler implements IHandler
                     "pull_requests",
                     $pullRequest->DeliveryIdText
                 );
+                $this->trackMergeConflict($metadata, $pullRequest, $pullRequestUpdated, null);
                 return;
             }
             $logStream?->notice(
@@ -2260,7 +2322,14 @@ class PullRequestsHandler implements IHandler
                 $context["pr"] = $pullRequest->Number;
                 $logStream?->warning(sprintf('PR {repo}#{pr} %s', $recreate->warning()), $context, "pull_requests", $pullRequest->DeliveryIdText);
             }
+
+            $this->trackMergeConflict($metadata, $pullRequest, $pullRequestUpdated, $recreate);
         } else {
+            if ($pullRequestUpdated->mergeable === true) {
+                // Only a known-clean state withdraws the item: an `unknown` one may still conflict.
+                $this->mergeConflicts()->resolve($metadata["owner"], $metadata["repo"], $pullRequestUpdated);
+            }
+
             $logStream?->debug(
                 'PR {repo}#{pr} has no conflicts',
                 (new LogContext(repo: "{$metadata['owner']}/{$metadata['repo']}", pr: $pullRequest->Number, mergeable_state: $pullRequestUpdated->mergeable_state))->toArray(),
