@@ -129,7 +129,7 @@ class NotificationStore
     {
         $table  = self::TABLE;
         $type   = $notification->type();
-        $title  = mb_substr($notification->title, 0, 255);
+        $title  = mb_substr($notification->title, 0, PendingActionNotification::TITLE_MAX_LENGTH);
         $url    = mb_substr($notification->url, 0, 500);
         $mysqli = connectToDatabase();
 

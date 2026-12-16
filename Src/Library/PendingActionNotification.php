@@ -12,6 +12,10 @@ namespace GuiBranco\GStracciniBot\Library;
  */
 abstract class PendingActionNotification
 {
+    /** The most characters of a title kept (the `Title` columns' size). */
+    public const TITLE_MAX_LENGTH = 255;
+
+
     /**
      * Creates the notification.
      *
