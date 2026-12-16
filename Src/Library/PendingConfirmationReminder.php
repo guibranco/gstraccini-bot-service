@@ -242,7 +242,7 @@ class PendingConfirmationReminder
         }
 
         $author = ($pullRequest->user->login ?? $confirmation->author);
-        if ($this->isBot($author, $pullRequest->user->type ?? null) === true) {
+        if ($this->isBot($author, ($pullRequest->user->type ?? null)) === true) {
             // A bot can't tick the boxes: keep the confirmation pending (listed, closed out on merge)
             // but don't mention it in a reminder comment.
             $this->logToStream('info', 'Not reminding bot {author} of pending confirmation {sequence} on {repo}#{pr}', $this->context($confirmation, ['author' => $author]));
