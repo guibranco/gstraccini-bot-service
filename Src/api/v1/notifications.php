@@ -77,7 +77,8 @@ if ($userIdInt === null) {
 }
 
 // A notification belongs to a user when it is about one of their installations' repositories, or is their own.
-const USER_SCOPE = "(InstallationId IN (SELECT InstallationId FROM user_installations WHERE UserId = ? AND RemovedAt IS NULL) OR UserId = ?)";
+const USER_SCOPE = "(InstallationId IN (SELECT InstallationId FROM user_installations"
+    . " WHERE UserId = ? AND RemovedAt IS NULL) OR UserId = ?)";
 
 // Read notifications are history: only the most recent ones are listed.
 const READ_NOTIFICATIONS_LIMIT = 100;
@@ -140,7 +141,8 @@ $columns = "SELECT Sequence, RepositoryOwner, RepositoryName, InstallationId, Ty
         PullRequestId, PullRequestNumber, PullRequestNodeId, IsRead, ReadAt, CreatedAt
      FROM notifications";
 $unreadQuery = "$columns WHERE IsRead = FALSE AND " . USER_SCOPE;
-$readQuery = "$columns WHERE IsRead = TRUE AND " . USER_SCOPE . " ORDER BY ReadAt DESC LIMIT " . READ_NOTIFICATIONS_LIMIT;
+$readQuery = "$columns WHERE IsRead = TRUE AND " . USER_SCOPE
+    . " ORDER BY ReadAt DESC LIMIT " . READ_NOTIFICATIONS_LIMIT;
 
 if ($status === 'unread') {
     $stmt = $mysqli->prepare("$unreadQuery ORDER BY CreatedAt DESC");
