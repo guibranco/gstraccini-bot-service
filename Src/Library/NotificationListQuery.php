@@ -35,11 +35,7 @@ class NotificationListQuery
     public function parseUserId(mixed $userId): ?int
     {
         if (is_int($userId) === true) {
-            if ($userId < 0) {
-                return null;
-            }
-
-            return $userId;
+            $userId = (string) $userId;
         }
 
         if (is_string($userId) === false || ctype_digit($userId) === false) {
