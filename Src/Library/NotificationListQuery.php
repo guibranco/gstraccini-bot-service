@@ -35,7 +35,11 @@ class NotificationListQuery
     public function parseUserId(mixed $userId): ?int
     {
         if (is_int($userId) === true) {
-            return $userId >= 0 ? $userId : null;
+            if ($userId < 0) {
+                return null;
+            }
+
+            return $userId;
         }
 
         if (is_string($userId) === false || ctype_digit($userId) === false) {
@@ -60,7 +64,11 @@ class NotificationListQuery
             return 'unread';
         }
 
-        return in_array($status, self::STATUSES, true) === true ? $status : null;
+        if (in_array($status, self::STATUSES, true) === false) {
+            return null;
+        }
+
+        return $status;
 
     }//end parseStatus()
 

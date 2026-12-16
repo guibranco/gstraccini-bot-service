@@ -23,8 +23,18 @@ class NotificationListQueryTest extends TestCase
     /** Their installation. */
     private const INSTALLATION = 100;
 
+    /**
+     * In-memory SQLite copy of the tables the queries read.
+     *
+     * @var PDO
+     */
     private PDO $pdo;
 
+    /**
+     * The query builder under test.
+     *
+     * @var NotificationListQuery
+     */
     private NotificationListQuery $query;
 
 
@@ -174,9 +184,9 @@ class NotificationListQueryTest extends TestCase
     #[RequiresPhpExtension('pdo_sqlite')]
     public function testReadIsLimitedToTheMostRecentlyRead(): void
     {
-        $total = NotificationListQuery::READ_LIMIT + 5;
+        $total = (NotificationListQuery::READ_LIMIT + 5);
         for ($sequence = 1; $sequence <= $total; $sequence++) {
-            $readAt = date('Y-m-d H:i:s', strtotime('2026-01-01 00:00:00') + ($sequence * 60));
+            $readAt = date('Y-m-d H:i:s', (strtotime('2026-01-01 00:00:00') + ($sequence * 60)));
             $this->insert($sequence, self::INSTALLATION, null, true, $readAt, '2026-01-01 00:00:00');
         }
 
