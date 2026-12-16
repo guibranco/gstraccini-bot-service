@@ -32,9 +32,9 @@ abstract class PendingActionNotification
         public readonly string $url,
         public readonly string $title,
         public readonly string $message,
-        public readonly ?int $pullRequestId = null,
-        public readonly ?int $pullRequestNumber = null,
-        public readonly ?string $pullRequestNodeId = null
+        public readonly ?int $pullRequestId=null,
+        public readonly ?int $pullRequestNumber=null,
+        public readonly ?string $pullRequestNodeId=null
     ) {
 
     }//end __construct()

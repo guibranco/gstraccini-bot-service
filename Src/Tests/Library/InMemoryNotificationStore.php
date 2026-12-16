@@ -156,7 +156,7 @@ class InMemoryNotificationStore extends NotificationStore
      *
      * @throws DatabaseException When the database is down.
      */
-    public function deleteUnreadPendingAction(string $url, string $type = WorkflowRunApprovalNotification::TYPE): void
+    public function deleteUnreadPendingAction(string $url, string $type=WorkflowRunApprovalNotification::TYPE): void
     {
         if ($this->databaseDown === true) {
             throw new DatabaseException("Connection refused");

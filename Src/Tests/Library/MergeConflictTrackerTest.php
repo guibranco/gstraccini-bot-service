@@ -8,6 +8,7 @@ use GuiBranco\GStracciniBot\Library\MergeConflictTracker;
 use GuiBranco\GStracciniBot\Library\RecreateRequestStatus;
 use GuiBranco\GStracciniBot\Library\WorkflowRunApprovalNotification;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 /**
  * How MergeConflictTracker keeps the pending actions of pull requests whose conflicts need someone.
@@ -61,14 +62,16 @@ class MergeConflictTrackerTest extends TestCase
      */
     private function pullRequest(): object
     {
-        return json_decode(json_encode([
-            "id"       => 3000000302,
-            "number"   => 302,
-            "node_id"  => "PR_kwDO302",
-            "html_url" => self::PR_URL,
-            "title"    => "Bump Serilog and Serilog.Sinks.LogStream",
-            "base"     => ["ref" => "main"],
-        ]));
+        $pullRequest            = new stdClass();
+        $pullRequest->id        = 3000000302;
+        $pullRequest->number    = 302;
+        $pullRequest->node_id   = "PR_kwDO302";
+        $pullRequest->html_url  = self::PR_URL;
+        $pullRequest->title     = "Bump Serilog and Serilog.Sinks.LogStream";
+        $pullRequest->base      = new stdClass();
+        $pullRequest->base->ref = "main";
+
+        return $pullRequest;
 
     }//end pullRequest()
 

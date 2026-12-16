@@ -31,12 +31,6 @@ class MergeConflictTracker
     /** Seconds after an acknowledged recreate request a pull request still conflicting on the same commit counts as stalled. */
     public const STALLED_AFTER_SECONDS = 86400;
 
-    /** The dependency bots asked to recreate their own pull requests, and their display names. */
-    private const DEPENDENCY_BOTS = [
-        "dependabot[bot]" => "Dependabot",
-        "depfu[bot]"      => "Depfu",
-    ];
-
     /**
      * Where the notifications and pending actions are kept.
      *
@@ -50,7 +44,7 @@ class MergeConflictTracker
      *
      * @param NotificationStore|null $store Where the items are kept (default: the database).
      */
-    public function __construct(?NotificationStore $store = null)
+    public function __construct(?NotificationStore $store=null)
     {
         $this->store = ($store ?? new NotificationStore());
 
@@ -66,9 +60,27 @@ class MergeConflictTracker
      */
     public function isDependencyBot(string $login): bool
     {
-        return isset(self::DEPENDENCY_BOTS[$login]);
+        return $this->dependencyBotName($login) !== null;
 
     }//end isDependencyBot()
+
+
+    /**
+     * The display name of a dependency bot asked to recreate its own pull requests.
+     *
+     * @param string $login The pull request's author.
+     *
+     * @return string|null Null when the login is not one of them.
+     */
+    private function dependencyBotName(string $login): ?string
+    {
+        return match ($login) {
+            "dependabot[bot]" => "Dependabot",
+            "depfu[bot]" => "Depfu",
+            default => null,
+        };
+
+    }//end dependencyBotName()
 
 
     /**
@@ -237,28 +249,34 @@ class MergeConflictTracker
         }
 
         $base = (string) ($pullRequest->base->ref ?? "");
-        $with = $base !== "" ? " with `{$base}`" : "";
+        $with = "";
+        if ($base !== "") {
+            $with = " with `{$base}`";
+        }
 
         if ($reason === MergeConflictNotification::REASON_AUTHOR) {
-            $byAuthor = $author !== "" ? " by @{$author}" : "";
+            $byAuthor = "";
+            if ($author !== "") {
+                $byAuthor = " by @{$author}";
+            }
 
-            return "{$about}{$byAuthor} has merge conflicts{$with}. "
-                ."Resolve them locally or in GitHub's conflict editor, or ask the author to.";
+            return "{$about}{$byAuthor} has merge conflicts{$with}. Resolve them locally or in GitHub's conflict editor, or ask the author to.";
         }
 
-        $bot     = (self::DEPENDENCY_BOTS[$author] ?? "The dependency bot");
-        $command = "@".strtolower($bot)." recreate";
-        $since   = ($recreate?->lastRequestedAt() !== null) ? " (last on {$recreate->lastRequestedAt()})" : "";
+        $bot      = ($this->dependencyBotName($author) ?? "The dependency bot");
+        $command  = "@".strtolower($bot)." recreate";
+        $since    = "";
+        $lastAt   = $recreate?->lastRequestedAt();
+        $requests = ($recreate?->requests() ?? 0);
+        if ($lastAt !== null) {
+            $since = " (last on {$lastAt})";
+        }
 
         if ($reason === MergeConflictNotification::REASON_RECREATE_STALLED) {
-            return "{$about} has merge conflicts{$with}. {$bot} acknowledged the `{$command}` request{$since} "
-                ."but never recreated it. Resolve the conflicts by hand, or close it so {$bot} opens a new one.";
+            return "{$about} has merge conflicts{$with}. {$bot} acknowledged the `{$command}` request{$since} but never recreated it. Resolve the conflicts by hand, or close it so {$bot} opens a new one.";
         }
 
-        $requests = ($recreate?->requests() ?? 0);
-
-        return "{$about} has merge conflicts{$with}. {$bot} never acknowledged the {$requests} `{$command}` requests{$since}, "
-            ."so GStraccini stopped asking. Resolve the conflicts by hand, or close it so {$bot} opens a new one.";
+        return "{$about} has merge conflicts{$with}. {$bot} never acknowledged the {$requests} `{$command}` requests{$since}, so GStraccini stopped asking. Resolve the conflicts by hand, or close it so {$bot} opens a new one.";
 
     }//end message()
 

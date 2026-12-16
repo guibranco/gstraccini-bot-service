@@ -208,7 +208,7 @@ class NotificationStore
      *
      * @throws DatabaseException When the database can't be written.
      */
-    public function deleteUnreadPendingAction(string $url, string $type = WorkflowRunApprovalNotification::TYPE): void
+    public function deleteUnreadPendingAction(string $url, string $type=WorkflowRunApprovalNotification::TYPE): void
     {
         $table  = self::TABLE;
         $url    = mb_substr($url, 0, 500);

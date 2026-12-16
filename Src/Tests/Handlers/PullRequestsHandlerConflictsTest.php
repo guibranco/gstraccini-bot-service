@@ -56,6 +56,11 @@ class PullRequestsHandlerConflictsTest extends TestCase
      */
     private PullRequestsHandler $handler;
 
+    /**
+     * Where the merge conflict items go.
+     *
+     * @var InMemoryNotificationStore
+     */
     private InMemoryNotificationStore $store;
 
 
@@ -234,13 +239,8 @@ class PullRequestsHandlerConflictsTest extends TestCase
         $warnings = $this->warnings->warnings();
 
         $this->assertSame([], $this->github->requests());
-        $this->assertSame(
-            [
-                "warning: PR owner/repo#350 has conflicts",
-                "notice: PR owner/repo#350 has merge conflicts that need manual resolution (author) — pending action logged",
-            ],
-            $output
-        );
+        $notice = "notice: PR owner/repo#350 has merge conflicts that need manual resolution (author) — pending action logged";
+        $this->assertSame(["warning: PR owner/repo#350 has conflicts", $notice], $output);
         $this->assertCount(1, $warnings);
         $this->assertSame('PR {repo}#{pr} has conflicts', $warnings[0]["message"]);
         $this->assertArrayHasKey(self::PR_URL, $this->store->pendingActions);
