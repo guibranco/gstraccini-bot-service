@@ -55,8 +55,10 @@ $resourceIndex = array_search('notifications', $segments, true);
 $sequence = $resourceIndex !== false ? ($segments[$resourceIndex + 1] ?? null) : null;
 $isReadAction = $resourceIndex !== false && ($segments[$resourceIndex + 2] ?? null) === 'read';
 
+$notificationQuery = new NotificationListQuery();
+
 // Every action is scoped to a user.
-$userIdInt = NotificationListQuery::parseUserId($_GET['userId'] ?? null);
+$userIdInt = $notificationQuery->parseUserId($_GET['userId'] ?? null);
 if ($userIdInt === null) {
     http_response_code(400);
     echo json_encode(['error' => 'Missing or invalid userId']);
@@ -81,7 +83,7 @@ if ($sequence !== null && $isReadAction) {
     }
 
     $sequenceInt = (int) $sequence;
-    $stmt = $mysqli->prepare(NotificationListQuery::markReadQuery());
+    $stmt = $mysqli->prepare($notificationQuery->markReadQuery());
     $stmt->bind_param("iii", $sequenceInt, $userIdInt, $userIdInt);
     $stmt->execute();
     $updated = $stmt->affected_rows === 1;
@@ -107,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     exit;
 }
 
-$status = NotificationListQuery::parseStatus($_GET['status'] ?? null);
+$status = $notificationQuery->parseStatus($_GET['status'] ?? null);
 if ($status === null) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid status: use unread, read or all']);
@@ -115,7 +117,7 @@ if ($status === null) {
     exit;
 }
 
-[$sql, $types] = NotificationListQuery::listQuery($status);
+[$sql, $types] = $notificationQuery->listQuery($status);
 $stmt = $mysqli->prepare($sql);
 $stmt->bind_param($types, ...array_fill(0, strlen($types), $userIdInt));
 $stmt->execute();

@@ -32,7 +32,7 @@ class NotificationListQuery
      *
      * @return int|null The GitHub user id, or null when missing or not a whole number.
      */
-    public static function parseUserId(mixed $userId): ?int
+    public function parseUserId(mixed $userId): ?int
     {
         if (is_int($userId) === true) {
             return $userId >= 0 ? $userId : null;
@@ -54,7 +54,7 @@ class NotificationListQuery
      *
      * @return string|null The status (unread when absent), or null when it isn't one of STATUSES.
      */
-    public static function parseStatus(mixed $status): ?string
+    public function parseStatus(mixed $status): ?string
     {
         if ($status === null) {
             return 'unread';
@@ -72,7 +72,7 @@ class NotificationListQuery
      *
      * @return array{0: string, 1: string} The SQL and its bind types.
      */
-    public static function listQuery(string $status): array
+    public function listQuery(string $status): array
     {
         $unread = self::COLUMNS . " WHERE IsRead = FALSE AND " . self::USER_SCOPE;
         $read   = self::COLUMNS . " WHERE IsRead = TRUE AND " . self::USER_SCOPE
@@ -93,7 +93,7 @@ class NotificationListQuery
      *
      * @return string The SQL.
      */
-    public static function markReadQuery(): string
+    public function markReadQuery(): string
     {
         return "UPDATE notifications SET IsRead = TRUE, ReadAt = NOW()"
             . " WHERE Sequence = ? AND IsRead = FALSE AND " . self::USER_SCOPE;

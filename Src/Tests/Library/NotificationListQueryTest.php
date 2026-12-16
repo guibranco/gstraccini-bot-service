@@ -25,6 +25,8 @@ class NotificationListQueryTest extends TestCase
 
     private PDO $pdo;
 
+    private NotificationListQuery $query;
+
 
     /**
      * Valid and invalid userId values.
@@ -60,7 +62,7 @@ class NotificationListQueryTest extends TestCase
     #[DataProvider('userIds')]
     public function testParseUserId(mixed $raw, ?int $expected): void
     {
-        $this->assertSame($expected, NotificationListQuery::parseUserId($raw));
+        $this->assertSame($expected, $this->query->parseUserId($raw));
 
     }//end testParseUserId()
 
@@ -72,13 +74,13 @@ class NotificationListQueryTest extends TestCase
      */
     public function testParseStatus(): void
     {
-        $this->assertSame('unread', NotificationListQuery::parseStatus(null));
-        $this->assertSame('unread', NotificationListQuery::parseStatus('unread'));
-        $this->assertSame('read', NotificationListQuery::parseStatus('read'));
-        $this->assertSame('all', NotificationListQuery::parseStatus('all'));
-        $this->assertNull(NotificationListQuery::parseStatus('READ'));
-        $this->assertNull(NotificationListQuery::parseStatus('archived'));
-        $this->assertNull(NotificationListQuery::parseStatus(['read']));
+        $this->assertSame('unread', $this->query->parseStatus(null));
+        $this->assertSame('unread', $this->query->parseStatus('unread'));
+        $this->assertSame('read', $this->query->parseStatus('read'));
+        $this->assertSame('all', $this->query->parseStatus('all'));
+        $this->assertNull($this->query->parseStatus('READ'));
+        $this->assertNull($this->query->parseStatus('archived'));
+        $this->assertNull($this->query->parseStatus(['read']));
 
     }//end testParseStatus()
 
@@ -91,12 +93,12 @@ class NotificationListQueryTest extends TestCase
     public function testBindTypesMatchThePlaceholders(): void
     {
         foreach (NotificationListQuery::STATUSES as $status) {
-            [$sql, $types] = NotificationListQuery::listQuery($status);
+            [$sql, $types] = $this->query->listQuery($status);
             $this->assertSame(strlen($types), substr_count($sql, '?'), $status);
             $this->assertMatchesRegularExpression('/^i+$/', $types, $status);
         }
 
-        $this->assertSame(3, substr_count(NotificationListQuery::markReadQuery(), '?'));
+        $this->assertSame(3, substr_count($this->query->markReadQuery(), '?'));
 
     }//end testBindTypesMatchThePlaceholders()
 
@@ -108,7 +110,7 @@ class NotificationListQueryTest extends TestCase
      */
     public function testAllCombinesUnreadAndTheLimitedReadHistory(): void
     {
-        [$sql] = NotificationListQuery::listQuery('all');
+        [$sql] = $this->query->listQuery('all');
 
         $this->assertStringContainsString('UNION ALL', $sql);
         $this->assertStringContainsString('WHERE IsRead = FALSE', $sql);
@@ -237,6 +239,8 @@ class NotificationListQueryTest extends TestCase
      */
     protected function setUp(): void
     {
+        $this->query = new NotificationListQuery();
+
         if (extension_loaded('pdo_sqlite') === false) {
             return;
         }
@@ -296,7 +300,7 @@ class NotificationListQueryTest extends TestCase
      */
     private function sequences(string $status): array
     {
-        [$sql, $types] = NotificationListQuery::listQuery($status);
+        [$sql, $types] = $this->query->listQuery($status);
         $statement     = $this->pdo->prepare($sql);
         $statement->execute(array_fill(0, strlen($types), self::USER));
 
@@ -315,7 +319,7 @@ class NotificationListQueryTest extends TestCase
      */
     private function markRead(int $sequence, int $userId): int
     {
-        $statement = $this->pdo->prepare(NotificationListQuery::markReadQuery());
+        $statement = $this->pdo->prepare($this->query->markReadQuery());
         $statement->execute([$sequence, $userId, $userId]);
 
         return $statement->rowCount();
