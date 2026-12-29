@@ -64,3 +64,15 @@ row, and deleted when the PR closes. A confirmation has a lifecycle
 (pending, then resolved or cancelled, with the choice) and reminder
 bookkeeping that the bot itself acts on, and it is kept as history once
 closed.
+
+## Follow-up: pending version bumps in the pending actions inbox
+
+A pending `version_bump` confirmation also logs an unread
+`action_required` notification with its `pending_actions` row
+(`ActionRequiredNotifier`), so a pull request waiting on that choice,
+which is the one that keeps its check run `action_required`, shows up in
+the website's pending actions inbox next to the ready-to-merge actions.
+The pending action is withdrawn when the choice is applied, and when the
+decision is superseded or already applied, as the handlers above already
+resolve the confirmation. `pending_confirmations` stays the lifecycle
+record the bot acts on; the pending action is only the inbox entry.

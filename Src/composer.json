@@ -25,7 +25,7 @@
         }
     },
     "require": {
-        "lcobucci/jwt": "^5.3",
+        "lcobucci/jwt": "^5.7",
         "php-amqplib/php-amqplib": "^3.7",
         "guibranco/pancake": ">=1.11.0",
         "ext-json": "*"
