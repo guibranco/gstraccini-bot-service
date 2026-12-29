@@ -13,6 +13,8 @@ use GuiBranco\GStracciniBot\Library\GitHubRequestException;
 use GuiBranco\GStracciniBot\Library\FeatureSettings;
 use GuiBranco\GStracciniBot\Library\LogContext;
 use GuiBranco\GStracciniBot\Library\MarkdownGroupCheckboxValidator;
+use GuiBranco\GStracciniBot\Library\MergeConflictTracker;
+use GuiBranco\GStracciniBot\Library\NotificationStore;
 use GuiBranco\GStracciniBot\Library\OwnerCredentials;
 use GuiBranco\GStracciniBot\Library\OwnerTokenResolver;
 use GuiBranco\GStracciniBot\Library\PendingConfirmation;
@@ -20,6 +22,7 @@ use GuiBranco\GStracciniBot\Library\PendingConfirmationTracker;
 use GuiBranco\GStracciniBot\Library\PullRequestCodeScanner;
 use GuiBranco\GStracciniBot\Library\PullRequestHeadWatcher;
 use GuiBranco\GStracciniBot\Library\PullRequestSizeLabeler;
+use GuiBranco\GStracciniBot\Library\RecreateRequestStatus;
 use GuiBranco\GStracciniBot\Library\RecreateRequester;
 use GuiBranco\GStracciniBot\Library\ReviewEffortCommentBuilder;
 use GuiBranco\GStracciniBot\Library\ReviewEffortEstimator;
@@ -100,7 +103,7 @@ class PullRequestsHandler implements IHandler
      *
      * @var ActionRequiredNotifier|null
      */
-    private ?ActionRequiredNotifier $actionRequiredNotifier;
+    private ?ActionRequiredNotifier $actionNotifier;
 
     /**
      * Finds the senders the users of an installation trusted (portal / website settings).
@@ -108,6 +111,13 @@ class PullRequestsHandler implements IHandler
      * @var TrustedSenders
      */
     private TrustedSenders $trustedSenders;
+
+    /**
+     * Keeps the pending actions of the pull requests whose conflicts need someone, created on first use.
+     *
+     * @var MergeConflictTracker|null
+     */
+    private ?MergeConflictTracker $mergeConflicts;
 
     /**
      * The diff of the pull request being processed, fetched once and shared by the checks that read it.
@@ -130,16 +140,18 @@ class PullRequestsHandler implements IHandler
      * @param FeatureSettings|null            $featureSettings      Resolves the opt-in features; read from the database when null.
      * @param PendingConfirmationTracker|null $pendingConfirmations Tracks the pending confirmations (default: the database).
      * @param TrustedSenders|null             $trustedSenders       Finds the user-trusted senders; read from the database when null.
-     * @param ActionRequiredNotifier|null     $actionRequiredNotifier Logs the pending actions (default: the database).
+     * @param MergeConflictTracker|null       $mergeConflicts       Tracks merge conflicts (default: the database).
+     * @param ActionRequiredNotifier|null     $actionNotifier Logs the pending actions (default: the database).
      *
      * @return void
      */
-    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null, ?ActionRequiredNotifier $actionRequiredNotifier = null)
+    public function __construct(?FeatureSettings $featureSettings = null, ?PendingConfirmationTracker $pendingConfirmations = null, ?TrustedSenders $trustedSenders = null, ?MergeConflictTracker $mergeConflicts = null, ?ActionRequiredNotifier $actionNotifier = null)
     {
-        $this->featureSettings        = ($featureSettings ?? new FeatureSettings());
-        $this->pendingConfirmations   = $pendingConfirmations;
-        $this->trustedSenders         = ($trustedSenders ?? new TrustedSenders());
-        $this->actionRequiredNotifier = $actionRequiredNotifier;
+        $this->mergeConflicts       = $mergeConflicts;
+        $this->featureSettings      = ($featureSettings ?? new FeatureSettings());
+        $this->pendingConfirmations = $pendingConfirmations;
+        $this->trustedSenders       = ($trustedSenders ?? new TrustedSenders());
+        $this->actionNotifier       = $actionNotifier;
 
     }//end __construct()
 
@@ -163,13 +175,27 @@ class PullRequestsHandler implements IHandler
      *
      * @return ActionRequiredNotifier
      */
-    private function actionRequiredNotifier(): ActionRequiredNotifier
+    private function actionNotifier(): ActionRequiredNotifier
     {
-        $this->actionRequiredNotifier ??= new ActionRequiredNotifier();
+        $this->actionNotifier ??= new ActionRequiredNotifier();
 
-        return $this->actionRequiredNotifier;
+        return $this->actionNotifier;
 
-    }//end actionRequiredNotifier()
+    }//end actionNotifier()
+
+
+    /**
+     * The tracker of merge conflicts that need someone, created on first use.
+     *
+     * @return MergeConflictTracker
+     */
+    private function mergeConflicts(): MergeConflictTracker
+    {
+        $this->mergeConflicts ??= new MergeConflictTracker(new NotificationStore());
+
+        return $this->mergeConflicts;
+
+    }//end mergeConflicts()
 
 
     /**
@@ -714,7 +740,7 @@ class PullRequestsHandler implements IHandler
      */
     private function notifyVersionBumpRequired(array $metadata, object $pullRequestUpdated): void
     {
-        $this->actionRequiredNotifier()->notifyVersionBumpRequired(
+        $this->actionNotifier()->notifyVersionBumpRequired(
             (string) ($metadata["owner"] ?? ""),
             (string) ($metadata["repo"] ?? ""),
             (int) ($metadata["installationId"] ?? 0),
@@ -735,7 +761,7 @@ class PullRequestsHandler implements IHandler
      */
     private function withdrawVersionBumpRequired(array $metadata, object $pullRequestUpdated): void
     {
-        $this->actionRequiredNotifier()->withdrawVersionBumpRequired(
+        $this->actionNotifier()->withdrawVersionBumpRequired(
             (string) ($metadata["owner"] ?? ""),
             (string) ($metadata["repo"] ?? ""),
             $pullRequestUpdated
@@ -2290,6 +2316,43 @@ class PullRequestsHandler implements IHandler
         }
     }
 
+    /**
+     * Logs (or withdraws) the pending action of a conflicting pull request, depending on whether
+     * someone has to resolve its conflicts (see MergeConflictTracker).
+     *
+     * @param array                      $metadata           The repository's metadata (owner, repo).
+     * @param object                     $pullRequest        The pull request as stored (Sender, Number, InstallationId).
+     * @param object                     $pullRequestUpdated The pull request as GitHub returns it.
+     * @param RecreateRequestStatus|null $recreate           Where the recreate request stood (dependency bots only).
+     *
+     * @return void
+     */
+    private function trackMergeConflict(array $metadata, object $pullRequest, object $pullRequestUpdated, ?RecreateRequestStatus $recreate): void
+    {
+        global $logStream;
+
+        $reason = $this->mergeConflicts()->track(
+            $metadata["owner"],
+            $metadata["repo"],
+            (int) $pullRequest->InstallationId,
+            $pullRequestUpdated,
+            (string) $pullRequest->Sender,
+            $recreate,
+            new DateTimeImmutable()
+        );
+
+        if ($reason !== null) {
+            $logStream?->notice(
+                'PR {repo}#{pr} has merge conflicts that need manual resolution ({reason}) — pending action logged',
+                (new LogContext(repo: "{$metadata['owner']}/{$metadata['repo']}", pr: $pullRequest->Number, reason: $reason, sender: $pullRequest->Sender))->toArray(),
+                "pull_requests",
+                $pullRequest->DeliveryIdText
+            );
+        }
+
+    }//end trackMergeConflict()
+
+
     private function resolveConflicts($metadata, $pullRequest, $pullRequestUpdated)
     {
         global $logStream;
@@ -2302,6 +2365,7 @@ class PullRequestsHandler implements IHandler
                     "pull_requests",
                     $pullRequest->DeliveryIdText
                 );
+                $this->trackMergeConflict($metadata, $pullRequest, $pullRequestUpdated, null);
                 return;
             }
             $logStream?->notice(
@@ -2331,7 +2395,14 @@ class PullRequestsHandler implements IHandler
                 $context["pr"] = $pullRequest->Number;
                 $logStream?->warning(sprintf('PR {repo}#{pr} %s', $recreate->warning()), $context, "pull_requests", $pullRequest->DeliveryIdText);
             }
+
+            $this->trackMergeConflict($metadata, $pullRequest, $pullRequestUpdated, $recreate);
         } else {
+            if ($pullRequestUpdated->mergeable === true) {
+                // Only a known-clean state withdraws the item: an `unknown` one may still conflict.
+                $this->mergeConflicts()->resolve($metadata["owner"], $metadata["repo"], $pullRequestUpdated);
+            }
+
             $logStream?->debug(
                 'PR {repo}#{pr} has no conflicts',
                 (new LogContext(repo: "{$metadata['owner']}/{$metadata['repo']}", pr: $pullRequest->Number, mergeable_state: $pullRequestUpdated->mergeable_state))->toArray(),

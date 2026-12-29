@@ -95,7 +95,7 @@ class PullRequestsHandlerTest extends TestCase
      */
     private function invokeCheckVersionBump(array $metadata, object $pullRequestUpdated, FeatureSettings $settings): bool
     {
-        $handler = new PullRequestsHandler($settings, new PendingConfirmationTracker($this->pendingConfirmations), null, new ActionRequiredNotifier($this->notifications));
+        $handler = new PullRequestsHandler($settings, new PendingConfirmationTracker($this->pendingConfirmations), null, null, new ActionRequiredNotifier($this->notifications));
         $method = (new ReflectionClass($handler))->getMethod("checkVersionBump");
         $method->setAccessible(true);
 
@@ -303,7 +303,7 @@ class PullRequestsHandlerTest extends TestCase
      *
      * @return void
      */
-    public function testExistingDecisionDoesNotDuplicateThePendingAction(): void
+    public function testExistingDecisionSkipsDuplicate(): void
     {
         $existing                      = new stdClass();
         $existing->id                  = 321;
@@ -320,7 +320,7 @@ class PullRequestsHandlerTest extends TestCase
         $this->assertCount(1, $this->notifications->unread);
         $this->assertSame(1, $this->notifications->updates);
 
-    }//end testExistingDecisionDoesNotDuplicateThePendingAction()
+    }//end testExistingDecisionSkipsDuplicate()
 
 
     /**
@@ -328,7 +328,7 @@ class PullRequestsHandlerTest extends TestCase
      *
      * @return void
      */
-    public function testSemverDirectiveWithdrawsThePendingAction(): void
+    public function testSemverDirectiveWithdrawsPending(): void
     {
         $pullRequest = $this->buildPendingActionPullRequest();
         (new ActionRequiredNotifier($this->notifications))->notifyVersionBumpRequired('owner', 'repo', 7, $pullRequest);
@@ -344,7 +344,7 @@ class PullRequestsHandlerTest extends TestCase
         $this->assertSame([], $this->notifications->pendingActions);
         $this->assertSame([], $this->notifications->unread);
 
-    }//end testSemverDirectiveWithdrawsThePendingAction()
+    }//end testSemverDirectiveWithdrawsPending()
 
 
     /**
@@ -352,7 +352,7 @@ class PullRequestsHandlerTest extends TestCase
      *
      * @return void
      */
-    public function testCompletedDecisionWithdrawsThePendingAction(): void
+    public function testCompletedDecisionWithdrawsPending(): void
     {
         $pullRequest = $this->buildPendingActionPullRequest();
         (new ActionRequiredNotifier($this->notifications))->notifyVersionBumpRequired('owner', 'repo', 7, $pullRequest);
@@ -368,7 +368,7 @@ class PullRequestsHandlerTest extends TestCase
         $this->assertSame([], $this->notifications->pendingActions);
         $this->assertSame([], $this->notifications->unread);
 
-    }//end testCompletedDecisionWithdrawsThePendingAction()
+    }//end testCompletedDecisionWithdrawsPending()
 
 
     /**

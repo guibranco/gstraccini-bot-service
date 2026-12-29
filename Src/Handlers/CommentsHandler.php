@@ -49,21 +49,21 @@ class CommentsHandler implements IHandler
      *
      * @var ActionRequiredNotifier|null
      */
-    private ?ActionRequiredNotifier $actionRequiredNotifier;
+    private ?ActionRequiredNotifier $actionNotifier;
 
 
     /**
      * Sets up the handler.
      *
      * @param PendingConfirmationTracker|null $pendingConfirmations Tracks the pending confirmations (default: the database).
-     * @param ActionRequiredNotifier|null     $actionRequiredNotifier Withdraws the pending actions (default: the database).
+     * @param ActionRequiredNotifier|null     $actionNotifier Withdraws the pending actions (default: the database).
      *
      * @return void
      */
-    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null, ?ActionRequiredNotifier $actionRequiredNotifier = null)
+    public function __construct(?PendingConfirmationTracker $pendingConfirmations = null, ?ActionRequiredNotifier $actionNotifier = null)
     {
         $this->pendingConfirmations   = $pendingConfirmations;
-        $this->actionRequiredNotifier = $actionRequiredNotifier;
+        $this->actionNotifier = $actionNotifier;
 
     }//end __construct()
 
@@ -87,13 +87,13 @@ class CommentsHandler implements IHandler
      *
      * @return ActionRequiredNotifier
      */
-    private function actionRequiredNotifier(): ActionRequiredNotifier
+    private function actionNotifier(): ActionRequiredNotifier
     {
-        $this->actionRequiredNotifier ??= new ActionRequiredNotifier();
+        $this->actionNotifier ??= new ActionRequiredNotifier();
 
-        return $this->actionRequiredNotifier;
+        return $this->actionNotifier;
 
-    }//end actionRequiredNotifier()
+    }//end actionNotifier()
 
 
     /**
@@ -106,7 +106,7 @@ class CommentsHandler implements IHandler
      */
     private function withdrawVersionBumpPendingAction(object $comment, object $pullRequest): void
     {
-        $this->actionRequiredNotifier()->withdrawVersionBumpRequired(
+        $this->actionNotifier()->withdrawVersionBumpRequired(
             (string) $comment->RepositoryOwner,
             (string) $comment->RepositoryName,
             $pullRequest

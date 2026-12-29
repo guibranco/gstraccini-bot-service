@@ -99,7 +99,7 @@ class ActionRequiredNotifierTest extends TestCase
      *
      * @return void
      */
-    public function testRepeatedDecisionUpdatesThePendingAction(): void
+    public function testRepeatedDecisionUpdatesPending(): void
     {
         $this->notifier->notifyVersionBumpRequired("owner", "repo", 5, $this->pullRequest());
         $this->notifier->notifyVersionBumpRequired("owner", "repo", 5, $this->pullRequest());
@@ -108,7 +108,7 @@ class ActionRequiredNotifierTest extends TestCase
         $this->assertCount(1, $this->store->unread);
         $this->assertSame(1, $this->store->updates);
 
-    }//end testRepeatedDecisionUpdatesThePendingAction()
+    }//end testRepeatedDecisionUpdatesPending()
 
 
     /**
